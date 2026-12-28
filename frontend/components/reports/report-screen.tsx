@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { API_URL } from "@/lib/api";
 import { dateTime, money, quantity } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
-import type { DailySales, DebtAging, ProductSales, PurchasesReport, StockMovements, StockValuation } from "@/types/report";
+import type { CustomerPage } from "@/types/customer";
+import type { CustomerStatement, DailySales, DebtAging, ProductSales, PurchasesReport, StockMovements, StockValuation, SupplierPayments } from "@/types/report";
 
 function ExportLink({ path, enabled }: { path: string; enabled: boolean }) {
   if (!enabled) {
@@ -359,10 +360,129 @@ function PurchasesSection({ enabled, canExport }: { enabled: boolean; canExport:
   );
 }
 
+function CustomerStatementSection({ enabled, canExport, canSeeCustomers }: { enabled: boolean; canExport: boolean; canSeeCustomers: boolean }) {
+  const [range, setRange] = useState({ from: "", to: "" });
+  const [customerId, setCustomerId] = useState("");
+  const { data: customers } = useResource<CustomerPage>(enabled && canSeeCustomers ? "/customers?owing=0" : null);
+  const { data, error } = useResource<{ data: CustomerStatement }>(
+    enabled && customerId ? `/reports/customer-statement?customer_id=${customerId}&from=${range.from}&to=${range.to}` : null,
+  );
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Customer statement</h2>
+        <select aria-label="Customer" value={customerId} onChange={(event) => setCustomerId(event.target.value)} className="h-9 rounded-lg border bg-background px-3 text-sm">
+          <option value="">Choose a customer…</option>
+          {customers?.data.map((customer) => (
+            <option key={customer.id} value={customer.id}>{customer.name} ({customer.code})</option>
+          ))}
+        </select>
+        <RangePicker from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <ExportLink path={`/reports/customer-statement?customer_id=${customerId}&from=${range.from}&to=${range.to}`} enabled={canExport && !!customerId} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!customerId ? (
+        <p className="text-muted-foreground">Pick a customer to see their full ledger.</p>
+      ) : !report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <p className="mb-2 text-sm text-muted-foreground">
+            {report.customer.name} · {report.from} to {report.to} · opening {money(report.opening)} → closing <strong>{money(report.closing)}</strong>
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm whitespace-nowrap">
+              <thead>
+                <tr className="border-b">
+                  <th className="py-2 pr-4">Time</th>
+                  <th className="pr-4">Type</th>
+                  <th className="pr-4">Method</th>
+                  <th className="pr-4 text-right">Amount</th>
+                  <th className="pr-4 text-right">Balance</th>
+                  <th>By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.rows.map((row, index) => (
+                  <tr key={index} className="border-b">
+                    <td className="py-2 pr-4">{dateTime(row.at)}</td>
+                    <td className="pr-4 capitalize">{row.type.replace("_", " ")}</td>
+                    <td className="pr-4">{row.method ?? "—"}</td>
+                    <td className="pr-4 text-right">{money(row.amount)}</td>
+                    <td className="pr-4 text-right">{money(row.balance)}</td>
+                    <td>{row.by ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {report.rows.length === 0 && <p className="py-3 text-muted-foreground">No transactions in this range.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function SupplierPaymentsSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const [range, setRange] = useState({ from: "", to: "" });
+  const { data, error } = useResource<{ data: SupplierPayments }>(
+    enabled ? `/reports/supplier-payments?from=${range.from}&to=${range.to}` : null,
+  );
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Supplier payments</h2>
+        {report && <p className="font-semibold">{money(report.total_out)} paid</p>}
+        <RangePicker from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <ExportLink path={`/reports/supplier-payments?from=${range.from}&to=${range.to}`} enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm whitespace-nowrap">
+            <thead>
+              <tr className="border-b">
+                <th className="py-2 pr-4">Time</th>
+                <th className="pr-4">Number</th>
+                <th className="pr-4">Supplier</th>
+                <th className="pr-4">Purchase</th>
+                <th className="pr-4">Method</th>
+                <th className="pr-4 text-right">Amount</th>
+                <th>By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.lines.map((line, index) => (
+                <tr key={index} className="border-b">
+                  <td className="py-2 pr-4">{dateTime(line.at)}</td>
+                  <td className="pr-4">{line.number}</td>
+                  <td className="pr-4">{line.supplier}</td>
+                  <td className="pr-4">{line.purchase ?? "—"}</td>
+                  <td className="pr-4">{line.method}</td>
+                  <td className="pr-4 text-right">{money(line.direction === "out" ? `-${line.amount}` : line.amount)}</td>
+                  <td>{line.by ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {report.lines.length === 0 && <p className="py-3 text-muted-foreground">No supplier payments in this range.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function ReportScreen() {
   const { can } = useAuth();
   const allowed = can("reports.view");
   const canExport = can("reports.export");
+  const canSeeCustomers = can("customers.view");
 
   if (!allowed) {
     return <Forbidden />;
@@ -377,6 +497,8 @@ export function ReportScreen() {
       <StockValuationSection enabled={allowed} canExport={canExport} />
       <StockMovementsSection enabled={allowed} canExport={canExport} />
       <PurchasesSection enabled={allowed} canExport={canExport} />
+      <SupplierPaymentsSection enabled={allowed} canExport={canExport} />
+      <CustomerStatementSection enabled={allowed} canExport={canExport} canSeeCustomers={canSeeCustomers} />
     </>
   );
 }

@@ -148,9 +148,9 @@ cd frontend && npm run dev                             # UI → http://localhost
 
 ## လက်ကျန် ပြင်ဆင်ချက်များ (cross-phase)
 
-- [ ] **ယာယီ `e2e-cashier@example.test` ဖျက်ရန်** — browser test ပြီးမှ (password `E2e-throwaway-7731!`)
+- [x] ယာယီ `e2e-cashier@example.test` ဖျက်ပြီး (Demo Cashier နဲ့ အစားထိုး)
 - [ ] **`C:` နေရာလပ် ~250 MB ပဲ ကျန် — Docker disk image `D:` ရွှေ့ခြင်း သို့ space ရှင်းခြင်း အရေးပေါ်**
 - [x] Failed login audit log — Phase 13 တွင် ထည့်ပြီး
 - [ ] နောင် phase တွေမှာ service level enforce လုပ်ရန်: order totals ကိုက်ညီမှု, debt.customer == order.customer, room charge ↔ session ကိုက်ညီမှု
 - [ ] `backend/AGENTS.md` — pre-Boost setup text ဟောင်း ကျန်
-- [ ] Customer statement, supplier payment history report — Phase 12 နှင့် ပေါင်း
+- [x] Customer statement (`/reports/customer-statement`), supplier payment history (`/reports/supplier-payments`) — CSV export ပါ

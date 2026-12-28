@@ -50,6 +50,22 @@ export interface PurchasesReport {
   owed: string | number;
 }
 
+export interface CustomerStatement {
+  customer: { name: string; code: string };
+  from: string;
+  to: string;
+  opening: string;
+  rows: { at: string; type: string; debt_id: number; order_id: number | null; method: string | null; amount: string; balance: string; by: string | null }[];
+  closing: string;
+}
+
+export interface SupplierPayments {
+  from: string;
+  to: string;
+  lines: { at: string; number: string; supplier: string; purchase: string | null; direction: string; method: string; amount: string; by: string | null }[];
+  total_out: string | number;
+}
+
 export interface AuditPage {
   data: {
     data: {

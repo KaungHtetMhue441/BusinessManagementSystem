@@ -116,6 +116,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function (): void {
     Route::get('reports/stock-valuation', [ReportController::class, 'stockValuation'])->middleware($can(Permission::ReportsView));
     Route::get('reports/stock-movements', [ReportController::class, 'stockMovements'])->middleware($can(Permission::ReportsView));
     Route::get('reports/purchases', [ReportController::class, 'purchases'])->middleware($can(Permission::ReportsView));
+    Route::get('reports/customer-statement', [ReportController::class, 'customerStatement'])->middleware($can(Permission::ReportsView));
+    Route::get('reports/supplier-payments', [ReportController::class, 'supplierPayments'])->middleware($can(Permission::ReportsView));
     Route::get('audit-logs', [ReportController::class, 'auditLogs'])->middleware($can(Permission::ReportsViewAuditLogs));
 
     Route::get('roles', [RoleController::class, 'index'])->middleware($can(Permission::RolesView));

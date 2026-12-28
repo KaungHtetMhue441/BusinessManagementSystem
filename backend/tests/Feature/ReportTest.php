@@ -138,6 +138,41 @@ class ReportTest extends TestCase
         $this->assertNotEmpty($filtered);
     }
 
+    public function test_customer_statement_shows_opening_rows_and_closing(): void
+    {
+        $customer = Customer::factory()->create(['credit_limit' => '500']);
+        $debt = Debt::create(['customer_id' => $customer->id, 'original_amount' => '50', 'outstanding_amount' => '50', 'status' => 'open']);
+        $debt->transactions()->create(['customer_id' => $customer->id, 'type' => 'charge', 'amount' => '50', 'balance_after' => '50', 'user_id' => $this->admin->id]);
+        $debt->transactions()->create(['customer_id' => $customer->id, 'type' => 'repayment', 'amount' => '-20', 'balance_after' => '30', 'user_id' => $this->admin->id]);
+
+        $data = $this->actingAs($this->accountant)->getJson("/api/v1/reports/customer-statement?customer_id={$customer->id}")->assertOk()->json('data');
+
+        $this->assertSame('0.00', $data['opening']);
+        $this->assertCount(2, $data['rows']);
+        $this->assertSame('30.00', $data['closing']);
+        $this->assertSame('repayment', $data['rows'][1]['type']);
+
+        $this->actingAs($this->cashier)->getJson("/api/v1/reports/customer-statement?customer_id={$customer->id}")->assertForbidden();
+    }
+
+    public function test_supplier_payments_lists_out_payments(): void
+    {
+        $supplier = Supplier::create(['name' => 'Probe Supp']);
+        $purchase = $this->actingAs($this->admin)->postJson('/api/v1/purchases', [
+            'supplier_id' => $supplier->id,
+            'items' => [['product_id' => $this->cola->id, 'unit_id' => $this->cola->base_unit_id, 'quantity' => '5', 'unit_cost' => '2']],
+        ])->json('data.id');
+        $this->actingAs($this->admin)->postJson("/api/v1/purchases/{$purchase}/receive")->assertOk();
+        $this->actingAs($this->admin)->postJson("/api/v1/purchases/{$purchase}/payments", [
+            'amount' => '10', 'payment_method_id' => PaymentMethod::first()->id, 'idempotency_key' => (string) Str::uuid(),
+        ])->assertCreated();
+
+        $row = $this->actingAs($this->accountant)->getJson('/api/v1/reports/supplier-payments')->assertOk()->json('data.lines.0');
+        $this->assertSame('Probe Supp', $row['supplier']);
+        $this->assertSame('out', $row['direction']);
+        $this->assertSame('10.00', $row['amount']);
+    }
+
     public function test_csv_export_needs_the_export_permission(): void
     {
         $viewer = User::factory()->create();

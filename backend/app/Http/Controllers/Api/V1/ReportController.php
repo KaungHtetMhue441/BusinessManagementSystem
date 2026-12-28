@@ -6,10 +6,12 @@ use App\Enums\DebtStatus;
 use App\Enums\LineType;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentDirection;
+use App\Enums\PaymentPurpose;
 use App\Enums\Permission;
 use App\Enums\PurchaseStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\Customer;
 use App\Models\Debt;
 use App\Models\InventoryBalance;
 use App\Models\Order;
@@ -245,6 +247,82 @@ class ReportController extends Controller
             'in' => $movements->where('quantity', '>', 0)->sum('quantity'),
             'out' => $movements->where('quantity', '<', 0)->sum('quantity'),
             'lines' => $lines,
+        ]]);
+    }
+
+    /**
+     * A customer's ledger over a range: opening balance, every transaction, closing.
+     */
+    public function customerStatement(Request $request): JsonResponse|StreamedResponse
+    {
+        $data = $request->validate([
+            'customer_id' => ['required', 'integer', 'exists:customers,id'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+        [$start, $end] = $this->range($request);
+        $customer = Customer::findOrFail($data['customer_id']);
+
+        $before = $customer->debtTransactions()->where('created_at', '<', $start)->latest('id')->first();
+        $rows = $customer->debtTransactions()->with(['user:id,name', 'payment.method', 'debt:id,order_id'])
+            ->whereBetween('created_at', [$start, $end])->orderBy('id')->get()
+            ->map(fn ($t) => [
+                'at' => $t->created_at,
+                'type' => $t->type->value,
+                'debt_id' => $t->debt_id,
+                'order_id' => $t->debt?->order_id,
+                'method' => $t->payment?->method?->name,
+                'amount' => $t->amount,
+                'balance' => $t->balance_after,
+                'by' => $t->user?->name,
+            ]);
+
+        $opening = $before?->balance_after ?? '0.00';
+        $closing = $rows->last()['balance'] ?? $opening;
+
+        if ($request->boolean('export')) {
+            return $this->exportCsv($request, "statement-{$customer->code}-{$start->toDateString()}.csv",
+                ['time', 'type', 'method', 'amount', 'balance', 'by'],
+                $rows->map(fn ($row) => [$row['at'], $row['type'], $row['method'], $row['amount'], $row['balance'], $row['by']]));
+        }
+
+        return response()->json(['data' => [
+            'customer' => ['name' => $customer->name, 'code' => $customer->code],
+            'from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(),
+            'opening' => $opening, 'rows' => $rows, 'closing' => $closing,
+        ]]);
+    }
+
+    /**
+     * Every supplier payment (and reversal) in a range.
+     */
+    public function supplierPayments(Request $request): JsonResponse|StreamedResponse
+    {
+        [$start, $end] = $this->range($request);
+
+        $rows = Payment::with(['method', 'user:id,name', 'purchase.supplier:id,name'])
+            ->where('purpose', PaymentPurpose::Purchase)
+            ->whereBetween('paid_at', [$start, $end])->latest('id')->get()
+            ->map(fn (Payment $payment) => [
+                'at' => $payment->paid_at,
+                'number' => $payment->number,
+                'supplier' => $payment->purchase?->supplier?->name ?? '—',
+                'purchase' => $payment->purchase?->number,
+                'direction' => $payment->direction->value,
+                'method' => $payment->method->name,
+                'amount' => $payment->amount,
+                'by' => $payment->user?->name,
+            ]);
+
+        if ($request->boolean('export')) {
+            return $this->exportCsv($request, "supplier-payments-{$start->toDateString()}.csv",
+                ['time', 'number', 'supplier', 'purchase', 'direction', 'method', 'amount', 'by'],
+                $rows->map(fn ($row) => array_values($row)));
+        }
+
+        return response()->json(['data' => [
+            'from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(),
+            'lines' => $rows, 'total_out' => $rows->where('direction', 'out')->sum('amount'),
         ]]);
     }
 
