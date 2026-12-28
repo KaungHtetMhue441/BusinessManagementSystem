@@ -55,7 +55,7 @@ class DemoDataSeeder extends Seeder
             return;
         }
 
-        $this->admin = User::firstOrFail();
+        $this->admin = User::role(Role::SuperAdmin)->orderBy('id')->firstOrFail();
         $this->cash = PaymentMethod::where('name', 'Cash')->firstOrFail();
         $this->qr = PaymentMethod::where('name', 'QR payment')->firstOrFail();
         $this->card = PaymentMethod::where('name', 'Card')->firstOrFail();
