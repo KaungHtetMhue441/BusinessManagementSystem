@@ -1,0 +1,382 @@
+"use client";
+
+import { useState } from "react";
+import { useAuth } from "@/components/auth-provider";
+import { Forbidden } from "@/components/forbidden";
+import { Input } from "@/components/ui/input";
+import { API_URL } from "@/lib/api";
+import { dateTime, money, quantity } from "@/lib/format";
+import { useResource } from "@/lib/use-resource";
+import type { DailySales, DebtAging, ProductSales, PurchasesReport, StockMovements, StockValuation } from "@/types/report";
+
+function ExportLink({ path, enabled }: { path: string; enabled: boolean }) {
+  if (!enabled) {
+    return null;
+  }
+
+  return (
+    <a
+      href={`${API_URL}/api/v1${path}${path.includes("?") ? "&" : "?"}export=1`}
+      className="inline-flex items-center rounded-lg border px-3 py-1.5 text-sm font-medium hover:bg-accent"
+    >
+      Export CSV
+    </a>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="rounded-xl border p-3">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="text-lg font-semibold">{value}</dd>
+    </div>
+  );
+}
+
+function RangePicker({ from, to, onChange }: { from: string; to: string; onChange: (from: string, to: string) => void }) {
+  return (
+    <span className="flex items-center gap-2">
+      <Input type="date" aria-label="From" value={from} onChange={(event) => onChange(event.target.value, to)} className="w-40" />
+      <span className="text-muted-foreground">to</span>
+      <Input type="date" aria-label="To" value={to} onChange={(event) => onChange(from, event.target.value)} className="w-40" />
+    </span>
+  );
+}
+
+function DailySalesSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const [date, setDate] = useState("");
+  const { data, error } = useResource<{ data: DailySales }>(enabled ? `/reports/daily-sales?date=${date}` : null);
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Daily sales</h2>
+        <Input type="date" aria-label="Date" value={date || (report?.date ?? "")} onChange={(event) => setDate(event.target.value)} className="w-44" />
+        <ExportLink path={`/reports/daily-sales?date=${date}`} enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <dl className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Stat label="Orders" value={report.sales.orders} />
+            <Stat label="Gross" value={money(report.sales.gross)} />
+            <Stat label="Discount" value={money(report.sales.discount)} />
+            <Stat label="Net sales" value={money(report.sales.net)} />
+            <Stat label="Paid" value={money(report.sales.paid)} />
+            <Stat label="On credit" value={money(report.sales.credit)} />
+          </dl>
+          <div className="grid gap-3 lg:grid-cols-3">
+            <div className="rounded-xl border p-3">
+              <h3 className="mb-2 text-sm font-medium text-muted-foreground">By area</h3>
+              {Object.entries(report.by_area).map(([area, row]) => (
+                <p key={area} className="flex justify-between py-0.5 text-sm">
+                  <span className="capitalize">{area.replace("_", " ")} · {row.orders} orders</span>
+                  <span>{money(row.net)}</span>
+                </p>
+              ))}
+              {Object.keys(report.by_area).length === 0 && <p className="text-sm text-muted-foreground">No sales.</p>}
+            </div>
+            <div className="rounded-xl border p-3">
+              <h3 className="mb-2 text-sm font-medium text-muted-foreground">Collected (in)</h3>
+              {Object.entries(report.collected).map(([method, total]) => (
+                <p key={method} className="flex justify-between py-0.5 text-sm"><span>{method}</span><span>{money(total)}</span></p>
+              ))}
+              {Object.keys(report.collected).length === 0 && <p className="text-sm text-muted-foreground">None.</p>}
+            </div>
+            <div className="rounded-xl border p-3">
+              <h3 className="mb-2 text-sm font-medium text-muted-foreground">Paid out · voids</h3>
+              {Object.entries(report.paid_out).map(([purpose, total]) => (
+                <p key={purpose} className="flex justify-between py-0.5 text-sm"><span className="capitalize">{purpose.replace("_", " ")}</span><span>{money(total)}</span></p>
+              ))}
+              <p className="flex justify-between py-0.5 text-sm">
+                <span>Voided orders</span><span>{report.sales.voided} ({money(report.sales.voided_total)})</span>
+              </p>
+              <p className="flex justify-between py-0.5 text-sm"><span>Cancelled orders</span><span>{report.sales.cancelled}</span></p>
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ProductSalesSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const [range, setRange] = useState({ from: "", to: "" });
+  const { data, error } = useResource<{ data: ProductSales }>(
+    enabled ? `/reports/product-sales?from=${range.from}&to=${range.to}` : null,
+  );
+  const report = data?.data;
+  const showMargin = report?.lines.some((line) => line.margin !== undefined) ?? false;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Product sales</h2>
+        <RangePicker from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <ExportLink path={`/reports/product-sales?from=${range.from}&to=${range.to}`} enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <p className="mb-2 text-sm text-muted-foreground">
+            {report.from} to {report.to} · revenue {money(report.revenue)}
+            {Object.keys(report.charges).length > 0 &&
+              ` · charges: ${Object.entries(report.charges).map(([type, total]) => `${type.replace("_", " ")} ${money(total)}`).join(", ")}`}
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm whitespace-nowrap">
+              <thead>
+                <tr className="border-b">
+                  <th className="py-2 pr-4">Product</th>
+                  <th className="pr-4">SKU</th>
+                  <th className="pr-4 text-right">Qty</th>
+                  <th className="pr-4 text-right">Revenue</th>
+                  {showMargin && <th className="pr-4 text-right">Cost</th>}
+                  {showMargin && <th className="text-right">Margin</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {report.lines.map((line, index) => (
+                  <tr key={index} className="border-b">
+                    <td className="py-2 pr-4">{line.product}</td>
+                    <td className="pr-4">{line.sku ?? "—"}</td>
+                    <td className="pr-4 text-right">{quantity(line.qty)}</td>
+                    <td className="pr-4 text-right">{money(line.revenue)}</td>
+                    {showMargin && <td className="pr-4 text-right">{line.cost !== undefined ? money(line.cost) : "—"}</td>}
+                    {showMargin && <td className="text-right">{line.margin !== undefined ? money(line.margin) : "—"}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {report.lines.length === 0 && <p className="py-3 text-muted-foreground">No product sales in this range.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function DebtAgingSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const { data, error } = useResource<{ data: DebtAging }>(enabled ? "/reports/debt-aging" : null);
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Debt aging</h2>
+        {report && <p className="font-semibold">{money(report.total)} outstanding</p>}
+        <ExportLink path="/reports/debt-aging" enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm whitespace-nowrap">
+            <thead>
+              <tr className="border-b">
+                <th className="py-2 pr-4">Customer</th>
+                <th className="pr-4 text-right">0–30 days</th>
+                <th className="pr-4 text-right">31–60</th>
+                <th className="pr-4 text-right">61–90</th>
+                <th className="pr-4 text-right">90+</th>
+                <th className="text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.customers.map((row, index) => (
+                <tr key={index} className="border-b">
+                  <td className="py-2 pr-4">{row.customer}{row.code ? ` (${row.code})` : ""}</td>
+                  <td className="pr-4 text-right">{money(row.buckets["0-30"])}</td>
+                  <td className="pr-4 text-right">{money(row.buckets["31-60"])}</td>
+                  <td className="pr-4 text-right">{money(row.buckets["61-90"])}</td>
+                  <td className="pr-4 text-right">{money(row.buckets["90+"])}</td>
+                  <td className="text-right font-medium">{money(row.total)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {report.customers.length === 0 && <p className="py-3 text-muted-foreground">No outstanding debts.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StockValuationSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const { data, error } = useResource<{ data: StockValuation }>(enabled ? "/reports/stock-valuation" : null);
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Stock valuation</h2>
+        {report && <p className="font-semibold">{money(report.total_value)} on hand</p>}
+        <ExportLink path="/reports/stock-valuation" enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm whitespace-nowrap">
+            <thead>
+              <tr className="border-b">
+                <th className="py-2 pr-4">Product</th>
+                <th className="pr-4">Type</th>
+                <th className="pr-4 text-right">Qty</th>
+                <th className="pr-4 text-right">Avg cost</th>
+                <th className="text-right">Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.lines.map((line, index) => (
+                <tr key={index} className="border-b">
+                  <td className="py-2 pr-4">{line.product}{line.sku ? ` (${line.sku})` : ""}</td>
+                  <td className="pr-4 capitalize">{line.type?.replace("_", " ") ?? "—"}</td>
+                  <td className="pr-4 text-right">{quantity(line.quantity)}</td>
+                  <td className="pr-4 text-right">{money(line.average_cost)}</td>
+                  <td className="text-right">{money(line.total_value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {report.lines.length === 0 && <p className="py-3 text-muted-foreground">No stock on hand.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StockMovementsSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const [range, setRange] = useState({ from: "", to: "" });
+  const { data, error } = useResource<{ data: StockMovements }>(
+    enabled ? `/reports/stock-movements?from=${range.from}&to=${range.to}` : null,
+  );
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Stock movements</h2>
+        <RangePicker from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <ExportLink path={`/reports/stock-movements?from=${range.from}&to=${range.to}`} enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <>
+          <p className="mb-2 text-sm text-muted-foreground">
+            {report.from} to {report.to} · in {quantity(report.in)} · out {quantity(report.out)}
+            {report.lines.length >= 500 && " · showing latest 500 lines"}
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm whitespace-nowrap">
+              <thead>
+                <tr className="border-b">
+                  <th className="py-2 pr-4">Time</th>
+                  <th className="pr-4">Product</th>
+                  <th className="pr-4">Type</th>
+                  <th className="pr-4 text-right">Qty</th>
+                  <th className="pr-4 text-right">Cost</th>
+                  <th className="pr-4 text-right">After</th>
+                  <th>By</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.lines.map((line, index) => (
+                  <tr key={index} className="border-b">
+                    <td className="py-2 pr-4">{dateTime(line.at)}</td>
+                    <td className="pr-4">{line.product ?? "—"}</td>
+                    <td className="pr-4 capitalize">{line.type.replace("_", " ")}</td>
+                    <td className="pr-4 text-right">{quantity(line.quantity)}</td>
+                    <td className="pr-4 text-right">{money(line.total_cost)}</td>
+                    <td className="pr-4 text-right">{quantity(line.quantity_after)}</td>
+                    <td>{line.by ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {report.lines.length === 0 && <p className="py-3 text-muted-foreground">No movements in this range.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function PurchasesSection({ enabled, canExport }: { enabled: boolean; canExport: boolean }) {
+  const [range, setRange] = useState({ from: "", to: "" });
+  const { data, error } = useResource<{ data: PurchasesReport }>(
+    enabled ? `/reports/purchases?from=${range.from}&to=${range.to}` : null,
+  );
+  const report = data?.data;
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h2 className="mr-auto text-lg font-semibold">Purchases by supplier</h2>
+        <RangePicker from={range.from} to={range.to} onChange={(from, to) => setRange({ from, to })} />
+        <ExportLink path={`/reports/purchases?from=${range.from}&to=${range.to}`} enabled={canExport} />
+      </div>
+      {error && <p role="alert">{error.message}</p>}
+      {!report ? (
+        !error && <p role="status" className="text-muted-foreground">Loading…</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm whitespace-nowrap">
+            <thead>
+              <tr className="border-b">
+                <th className="py-2 pr-4">Supplier</th>
+                <th className="pr-4 text-right">Documents</th>
+                <th className="pr-4 text-right">Total</th>
+                <th className="pr-4 text-right">Paid</th>
+                <th className="text-right">Owed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.lines.map((line, index) => (
+                <tr key={index} className="border-b">
+                  <td className="py-2 pr-4">{line.supplier}</td>
+                  <td className="pr-4 text-right">{line.documents}</td>
+                  <td className="pr-4 text-right">{money(line.total)}</td>
+                  <td className="pr-4 text-right">{money(line.paid)}</td>
+                  <td className="text-right">{money(line.owed)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {report.lines.length === 0 && <p className="py-3 text-muted-foreground">No purchases in this range.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ReportScreen() {
+  const { can } = useAuth();
+  const allowed = can("reports.view");
+  const canExport = can("reports.export");
+
+  if (!allowed) {
+    return <Forbidden />;
+  }
+
+  return (
+    <>
+      <h1 className="mb-4 text-xl font-semibold">Reports</h1>
+      <DailySalesSection enabled={allowed} canExport={canExport} />
+      <ProductSalesSection enabled={allowed} canExport={canExport} />
+      <DebtAgingSection enabled={allowed} canExport={canExport} />
+      <StockValuationSection enabled={allowed} canExport={canExport} />
+      <StockMovementsSection enabled={allowed} canExport={canExport} />
+      <PurchasesSection enabled={allowed} canExport={canExport} />
+    </>
+  );
+}
