@@ -129,18 +129,20 @@ cd frontend && npm run dev                             # UI → http://localhost
 - [x] Audit logs — `/audit-logs?date=&action=&page=` — `reports.view_audit_logs` permission (Manager မပါ)
 - Frontend: `/dashboard/reports` (section ၅ ခု), `/dashboard/audit-logs` (date/action filter + pagination)
 - Tests: `ReportTest` 5 ခု → စုစုပေါင်း **72/72**; live probe endpoint ၆ ခု 200 ✓
-- [ ] Export (CSV/PDF) — `reports.export` permission ရှိပြီး၊ endpoint မပါသေး
-- [ ] Movement report (per-product stock in/out over range) — stock valuation ပဲပါ
+- [x] Export CSV — report တိုင်းမှာ `?export=1` (`reports.export` permission လို) — CSV သီးသန့်; PDF က package အသစ်လို
+- [x] Stock movements report — `/reports/stock-movements?from=&to=&product_id=` — in/out စာရင်း ၅၀၀ ခု + စုစုပေါင်း
 - [ ] Browser check — user
 
-## Phase 13 — Hardening & Deployment ⬜
+## Phase 13 — Hardening & Deployment 🔶 (အချို့ ပြီး)
 
-- [ ] `git init` + initial commit (version history ခု မရှိ)
-- [ ] `composer audit` ပြန်စစ် (advisory server timeout ဖြစ်ခဲ့)
-- [ ] Test data ရှင်း (စမ်းသပ် customers/products/orders)
-- [ ] `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true`, HTTPS
+- [x] `git init` + initial commit — commit `caddfc0` (345 files)
+- [x] `composer audit` ပြန်စစ် — advisory မတွေ့
+- [x] Backup plan — `backup-db.sh` root မှာ; mysqldump → `backups/*.sql.gz` (schedule က သင်ကိုယ်တိုင် — Task Scheduler/backup disk)
+- [x] Failed login audit log — `auth.login_failed` (unknown email: subject id 0), `auth.login_denied` (inactive account)
+- [x] `backend/AGENTS.md` — pre-Boost text ဖျက်ပြီး CLAUDE.md guidelines နဲ့ ပြည့်
+- [ ] Test data ရှင်း (စမ်းသပ် customers/products/orders) — DB က probe အကုန်ရှင်းပြီး၊ `NAY HLAING` customer က သင့် data
+- [ ] `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true`, HTTPS — deploy အစလုပ်ချိန်
 - [ ] Domain plan — frontend/backend parent domain တစ်ခု (`SESSION_DOMAIN`)
-- [ ] Backup plan — MySQL volume backup schedule
 - [ ] (optional) MySQL test database — SQLite test က CHECK constraints မစစ်နိုင်
 - [ ] (optional) Frontend tests မရှိသေး
 
@@ -148,7 +150,7 @@ cd frontend && npm run dev                             # UI → http://localhost
 
 - [ ] **ယာယီ `e2e-cashier@example.test` ဖျက်ရန်** — browser test ပြီးမှ (password `E2e-throwaway-7731!`)
 - [ ] **`C:` နေရာလပ် ~250 MB ပဲ ကျန် — Docker disk image `D:` ရွှေ့ခြင်း သို့ space ရှင်းခြင်း အရေးပေါ်**
-- [ ] Failed login audit log မမှတ်သေး
+- [x] Failed login audit log — Phase 13 တွင် ထည့်ပြီး
 - [ ] နောင် phase တွေမှာ service level enforce လုပ်ရန်: order totals ကိုက်ညီမှု, debt.customer == order.customer, room charge ↔ session ကိုက်ညီမှု
 - [ ] `backend/AGENTS.md` — pre-Boost setup text ဟောင်း ကျန်
 - [ ] Customer statement, supplier payment history report — Phase 12 နှင့် ပေါင်း
