@@ -12,6 +12,7 @@ use App\Models\Debt;
 use App\Models\InventoryBalance;
 use App\Models\KtvRoom;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\RestaurantTable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -45,6 +46,14 @@ class DashboardController extends Controller
 
                 return ['date' => $day->toDateString(), 'label' => $day->format('D'), 'net' => $net];
             });
+
+            $data['top_products'] = OrderItem::with('product:id,name')
+                ->where('line_type', 'product')->whereNull('voided_at')
+                ->whereIn('order_id', Order::where('status', OrderStatus::Completed)
+                    ->where('created_at', '>=', Carbon::today('Asia/Kuala_Lumpur')->subDays(6)->utc())->select('id'))
+                ->get()->groupBy('product_id')
+                ->map(fn ($g) => ['product' => $g->first()->product?->name ?? '(removed)', 'qty' => $g->sum('quantity'), 'revenue' => $g->sum('line_total')])
+                ->sortByDesc('revenue')->take(5)->values();
         }
 
         if ($user->can(Permission::CustomersApproveCredit->value)) {
@@ -57,6 +66,10 @@ class DashboardController extends Controller
 
         if ($user->can(Permission::InventoryView->value)) {
             $data['stock_value'] = InventoryBalance::sum('total_value');
+            $data['low_stock'] = InventoryBalance::with('product:id,name')
+                ->where('quantity', '>', 0)->where('quantity', '<', 10)->get()
+                ->map(fn (InventoryBalance $b) => ['product' => $b->product?->name, 'quantity' => $b->quantity])
+                ->sortBy('quantity')->take(5)->values();
         }
 
         if ($user->can(Permission::RestaurantView->value)) {

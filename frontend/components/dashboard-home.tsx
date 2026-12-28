@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { visibleNavigation } from "@/lib/navigation";
-import { money } from "@/lib/format";
+import { money, quantity } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
 
 interface Summary {
@@ -13,6 +13,8 @@ interface Summary {
   pending_approvals?: number;
   debt_outstanding?: string | number;
   stock_value?: string | number;
+  top_products?: { product: string; qty: string | number; revenue: string | number }[];
+  low_stock?: { product: string | null; quantity: string }[];
   tables?: { occupied: number; total: number };
   rooms?: { occupied: number; total: number };
 }
@@ -97,6 +99,39 @@ export function DashboardHome() {
                   <p className="text-sm text-muted-foreground">No sales yet today.</p>
                 )}
               </div>
+            </div>
+          )}
+
+          {(summary.top_products || summary.low_stock) && (
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              {summary.top_products && (
+                <div className="rounded-xl border bg-card p-4">
+                  <h2 className="mb-3 text-sm font-semibold text-muted-foreground uppercase">Top sellers — 7 days</h2>
+                  {summary.top_products.map((row, index) => (
+                    <p key={row.product} className="flex justify-between border-b py-2 text-sm last:border-0">
+                      <span>
+                        <span className="mr-2 text-muted-foreground">{index + 1}.</span>
+                        {row.product}
+                        <span className="ml-2 text-muted-foreground">× {quantity(row.qty)}</span>
+                      </span>
+                      <span className="tabular-nums">{money(row.revenue)}</span>
+                    </p>
+                  ))}
+                  {summary.top_products.length === 0 && <p className="text-sm text-muted-foreground">No sales this week.</p>}
+                </div>
+              )}
+              {summary.low_stock && (
+                <div className="rounded-xl border bg-card p-4">
+                  <h2 className="mb-3 text-sm font-semibold text-muted-foreground uppercase">Low stock</h2>
+                  {summary.low_stock.map((row) => (
+                    <p key={row.product} className="flex justify-between border-b py-2 text-sm last:border-0">
+                      <span>{row.product}</span>
+                      <span className="tabular-nums text-amber-600">{quantity(row.quantity)} left</span>
+                    </p>
+                  ))}
+                  {summary.low_stock.length === 0 && <p className="text-sm text-muted-foreground">Nothing running low.</p>}
+                </div>
+              )}
             </div>
           )}
         </>
