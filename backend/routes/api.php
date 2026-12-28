@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CatalogController;
 use App\Http\Controllers\Api\V1\CreditApprovalController;
 use App\Http\Controllers\Api\V1\CustomerController;
+use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DebtController;
 use App\Http\Controllers\Api\V1\InventoryController;
 use App\Http\Controllers\Api\V1\KtvController;
@@ -24,6 +25,7 @@ Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttl
 Route::middleware(['auth:sanctum', 'active'])->group(function (): void {
     Route::get('auth/me', [AuthController::class, 'me'])->name('auth.me');
     Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
+    Route::get('dashboard/summary', [DashboardController::class, 'summary']);
     Route::put('auth/password', [AuthController::class, 'updatePassword'])->middleware('throttle:password')->name('auth.password');
 
     $can = fn (Permission $permission): string => PermissionMiddleware::using($permission);
