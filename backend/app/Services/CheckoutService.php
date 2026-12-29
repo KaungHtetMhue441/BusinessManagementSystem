@@ -6,6 +6,7 @@ use App\Enums\CreditApprovalStatus;
 use App\Enums\CustomerStatus;
 use App\Enums\DebtStatus;
 use App\Enums\DebtTransactionType;
+use App\Enums\KtvSessionStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentDirection;
 use App\Enums\PaymentPurpose;
@@ -43,6 +44,11 @@ class CheckoutService
     {
         return DB::transaction(function () use ($actor, $order, $payments, $credit): Order {
             $order = $this->orders->lockOpen($order);
+
+            if ($order->ktvSession()->where('status', KtvSessionStatus::Open)->exists()) {
+                throw ValidationException::withMessages(['order' => 'Close the KTV session before taking payment.']);
+            }
+
             $items = $order->items()->with('product')->whereNull('voided_at')->get();
 
             if ($items->isEmpty()) {

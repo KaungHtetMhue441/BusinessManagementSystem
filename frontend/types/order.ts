@@ -18,6 +18,7 @@ export interface Order {
   created_at: string;
   created_by?: string;
   ktv_session_id?: number | null;
+  ktv_session_open?: boolean;
   items?: { product_id: number | null; line_type: string; description: string; unit_id: number | null; unit: string | null; quantity: string; unit_price: string; line_total: string; voided?: boolean }[];
   payments?: { id: number; number: string; direction: "in" | "out"; method: string; amount: string }[];
   approval?: { status: "pending" | "approved" | "rejected" | "used" | "expired"; amount: string } | null;

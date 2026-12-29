@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\KtvSessionStatus;
 use App\Models\Order;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -23,6 +24,7 @@ class OrderResource extends JsonResource
                 'subtotal', 'discount', 'tax', 'total', 'paid_amount', 'credit_amount', 'created_at']),
             'customer' => $this->customer?->name,
             'ktv_session_id' => $this->whenLoaded('ktvSession', fn () => $this->ktvSession?->id),
+            'ktv_session_open' => $this->whenLoaded('ktvSession', fn () => $this->ktvSession?->status === KtvSessionStatus::Open),
             'created_by' => $this->whenLoaded('createdBy', fn () => $this->createdBy->name),
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item) => [
                 'product_id' => $item->product_id,

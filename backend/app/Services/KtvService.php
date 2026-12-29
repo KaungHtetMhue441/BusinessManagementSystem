@@ -65,6 +65,26 @@ class KtvService
     }
 
     /**
+     * A room in use keeps its status until the session ends.
+     *
+     * @param  array{name: string, hourly_rate: string, status?: string}  $data
+     */
+    public function updateRoom(KtvRoom $room, array $data): KtvRoom
+    {
+        return DB::transaction(function () use ($room, $data): KtvRoom {
+            $room = KtvRoom::lockForUpdate()->findOrFail($room->id);
+
+            if (isset($data['status']) && $room->sessionRooms()->whereNull('ended_at')->exists()) {
+                throw ValidationException::withMessages(['status' => "Room {$room->name} is in use. Close the session first."]);
+            }
+
+            $room->update($data);
+
+            return $room;
+        }, 3);
+    }
+
+    /**
      * Ends the open room, adds the room charge line and returns the order for checkout.
      */
     public function close(KtvSession $session): Order
@@ -76,14 +96,22 @@ class KtvService
                 throw ValidationException::withMessages(['session' => 'This session is no longer open.']);
             }
 
+            $order = $session->order()->lockForUpdate()->first();
+
+            if ($order->status !== OrderStatus::Open) {
+                $this->abandon($session);
+
+                return $order;
+            }
+
             foreach ($session->rooms()->whereNull('ended_at')->get() as $sessionRoom) {
                 $this->endRoom($sessionRoom);
             }
 
             $session->update(['status' => KtvSessionStatus::Closed, 'ended_at' => now()]);
-            $this->retotal($session->order()->lockForUpdate()->first());
+            $this->retotal($order);
 
-            return $session->order;
+            return $order;
         }, 3);
     }
 
@@ -95,13 +123,11 @@ class KtvService
         return DB::transaction(function () use ($session, $roomId): KtvSessionRoom {
             $session = KtvSession::lockForUpdate()->findOrFail($session->id);
 
-            if ($session->status !== KtvSessionStatus::Open) {
-                throw ValidationException::withMessages(['session' => 'This session is no longer open.']);
-            }
+            $this->ensureOpen($session);
 
             $room = KtvRoom::lockForUpdate()->findOrFail($roomId);
 
-            if ($room->status !== RoomStatus::Available) {
+            if ($room->status !== RoomStatus::Available || $room->sessionRooms()->whereNull('ended_at')->exists()) {
                 throw ValidationException::withMessages(['ktv_room_id' => "Room {$room->name} is not available."]);
             }
 
@@ -211,7 +237,7 @@ class KtvService
 
     private function ensureOpen(KtvSession $session): void
     {
-        if ($session->status !== KtvSessionStatus::Open) {
+        if ($session->status !== KtvSessionStatus::Open || $session->order()->lockForUpdate()->first()->status !== OrderStatus::Open) {
             throw ValidationException::withMessages(['session' => 'This session is no longer open.']);
         }
     }

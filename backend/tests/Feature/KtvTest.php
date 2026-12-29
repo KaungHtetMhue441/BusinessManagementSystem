@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Enums\LineType;
+use App\Enums\OrderStatus;
 use App\Enums\Role;
+use App\Enums\RoomStatus;
 use App\Models\Companion;
 use App\Models\KtvRoom;
 use App\Models\KtvSession;
+use App\Models\Order;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\User;
@@ -136,5 +139,65 @@ class KtvTest extends TestCase
             'order_type' => 'retail',
             'items' => [['product_id' => $product->id, 'unit_id' => $product->base_unit_id, 'quantity' => '1']],
         ])->assertJsonValidationErrorFor('business_area');
+    }
+
+    public function test_payment_is_refused_until_the_session_is_closed(): void
+    {
+        $session = $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $this->room->id])->assertCreated()->json('data');
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/companions", ['companion_id' => $this->girl->id, 'hours' => '1'])->assertCreated();
+
+        $this->actingAs($this->cashier)->postJson("/api/v1/orders/{$session['order_id']}/complete", [
+            'credit_amount' => '0.00',
+            'payments' => [['payment_method_id' => PaymentMethod::value('id'), 'amount' => '30.00']],
+        ])->assertJsonValidationErrorFor('order');
+
+        $this->assertDatabaseHas('orders', ['id' => $session['order_id'], 'status' => 'open']);
+        $this->assertDatabaseCount('payments', 0);
+        $this->actingAs($this->cashier)->getJson("/api/v1/orders/{$session['order_id']}")->assertJsonPath('data.ktv_session_open', true);
+    }
+
+    public function test_a_session_left_open_on_a_paid_order_never_changes_the_bill(): void
+    {
+        $other = KtvRoom::create(['name' => 'VIP-2', 'hourly_rate' => '80.00']);
+        $session = $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $this->room->id])->assertCreated()->json('data');
+        Order::whereKey($session['order_id'])->update(['status' => OrderStatus::Completed]);
+
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/companions", ['companion_id' => $this->girl->id, 'hours' => '1'])
+            ->assertJsonValidationErrorFor('session');
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/switch-room", ['ktv_room_id' => $other->id])
+            ->assertJsonValidationErrorFor('session');
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/close")->assertOk()->assertJsonPath('data.total', '0.00');
+
+        $this->assertSame('available', $this->room->fresh()->status->value);
+        $this->assertDatabaseCount('order_items', 0);
+    }
+
+    public function test_the_status_of_a_room_in_use_cannot_be_changed(): void
+    {
+        $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $this->room->id])->assertCreated();
+
+        $this->actingAs($this->admin)->putJson("/api/v1/ktv/rooms/{$this->room->id}", ['name' => 'VIP-1', 'hourly_rate' => '70.00', 'status' => 'available'])
+            ->assertJsonValidationErrorFor('status');
+        $this->actingAs($this->admin)->putJson("/api/v1/ktv/rooms/{$this->room->id}", ['name' => 'VIP-1', 'hourly_rate' => '70.00'])->assertOk();
+
+        $this->assertSame('occupied', $this->room->fresh()->status->value);
+        $this->assertSame('70.00', $this->room->fresh()->hourly_rate);
+    }
+
+    public function test_a_room_cannot_be_marked_occupied_by_hand(): void
+    {
+        $this->actingAs($this->admin)->putJson("/api/v1/ktv/rooms/{$this->room->id}", ['name' => 'VIP-1', 'hourly_rate' => '60.00', 'status' => 'occupied'])
+            ->assertJsonValidationErrorFor('status');
+    }
+
+    public function test_switching_into_a_room_with_a_running_session_is_refused(): void
+    {
+        $other = KtvRoom::create(['name' => 'VIP-2', 'hourly_rate' => '80.00']);
+        $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $this->room->id])->assertCreated();
+        $session = $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $other->id])->assertCreated()->json('data');
+        $this->room->update(['status' => RoomStatus::Available]);
+
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/switch-room", ['ktv_room_id' => $this->room->id])
+            ->assertJsonValidationErrorFor('ktv_room_id');
     }
 }

@@ -234,7 +234,7 @@ function SetupDialog({ kind, item, onSaved, onClose }: { kind: "room" | "compani
         submitLabel="Save"
         onSubmit={async (form) => {
           const body = isRoom
-            ? { name: form.get("name"), hourly_rate: form.get("hourly_rate"), status: form.get("status") }
+            ? { name: form.get("name"), hourly_rate: form.get("hourly_rate"), ...(form.has("status") ? { status: form.get("status") } : {}) }
             : { name: form.get("name"), phone: form.get("phone") || null, hourly_rate: form.get("hourly_rate"), status: form.get("status") };
           await api(item ? `/ktv/${isRoom ? "rooms" : "companions"}/${item.id}` : `/ktv/${isRoom ? "rooms" : "companions"}`, { method: item ? "PUT" : "POST", body });
           onSaved();
@@ -255,7 +255,7 @@ function SetupDialog({ kind, item, onSaved, onClose }: { kind: "room" | "compani
           Hourly rate (RM)
           <Input name="hourly_rate" inputMode="decimal" required defaultValue={item?.hourly_rate ?? ""} />
         </label>
-        {isRoom && item && (
+        {isRoom && room && !room.open_session && (
           <SelectField label="Status" name="status" defaultValue={room?.status}>
             <option value="available">Available</option>
             <option value="cleaning">Cleaning</option>

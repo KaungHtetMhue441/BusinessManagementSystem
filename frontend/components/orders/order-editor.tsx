@@ -255,7 +255,7 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
               <dd>{money(fromCents(subtotal - toCents(discount)))}</dd>
             </div>
           </dl>
-          {can("payments.create") && (
+          {can("payments.create") && !order?.ktv_session_open && (
             <Button type="submit" variant="outline" className="self-end" disabled={lines.length === 0} onClick={() => (thenPay.current = true)}>
               Save and take payment
             </Button>

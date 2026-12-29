@@ -44,7 +44,7 @@ class KtvController extends Controller
         $room = KtvRoom::create($request->validate([
             'name' => ['required', 'string', 'max:50', 'unique:ktv_rooms'],
             'hourly_rate' => ['required', 'decimal:0,2', 'min:0', 'max:999999'],
-            'status' => ['sometimes', Rule::enum(RoomStatus::class)],
+            'status' => ['sometimes', Rule::enum(RoomStatus::class)->except(RoomStatus::Occupied)],
         ]));
 
         return response()->json(['data' => $room->only(['id', 'name', 'hourly_rate', 'status'])], 201);
@@ -52,10 +52,10 @@ class KtvController extends Controller
 
     public function updateRoom(Request $request, KtvRoom $room): JsonResponse
     {
-        $room->update($request->validate([
+        $room = $this->ktv->updateRoom($room, $request->validate([
             'name' => ['required', 'string', 'max:50', Rule::unique('ktv_rooms')->ignore($room)],
             'hourly_rate' => ['required', 'decimal:0,2', 'min:0', 'max:999999'],
-            'status' => ['required', Rule::enum(RoomStatus::class)],
+            'status' => ['sometimes', Rule::enum(RoomStatus::class)->except(RoomStatus::Occupied)],
         ]));
 
         return response()->json(['data' => $room->only(['id', 'name', 'hourly_rate', 'status'])]);

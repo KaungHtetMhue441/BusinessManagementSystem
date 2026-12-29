@@ -56,7 +56,7 @@ export function OrderScreen({ id }: { id: string }) {
       </Link>
       <div className="mt-2 mb-4 flex flex-wrap items-center gap-3 print:hidden">
         <h1 className="mr-auto text-xl font-semibold">{order ? `${order.number} · ${order.status}` : "New order"}</h1>
-        {order?.status === "open" && can("payments.create") && can("orders.update") && <Button onClick={() => setPaying(true)}>Take payment</Button>}
+        {order?.status === "open" && !order.ktv_session_open && can("payments.create") && can("orders.update") && <Button onClick={() => setPaying(true)}>Take payment</Button>}
         {order?.status === "open" && can("orders.cancel") && (
           <Button variant="outline" onClick={() => window.confirm("Cancel this order?") && void act(`/orders/${order.id}/cancel`)}>
             Cancel order
@@ -77,6 +77,9 @@ export function OrderScreen({ id }: { id: string }) {
           </Button>
         )}
       </div>
+      {order?.status === "open" && order.ktv_session_open && (
+        <p className="mb-3 text-sm text-muted-foreground print:hidden">Close the KTV session (Close &amp; bill) before taking payment.</p>
+      )}
       {actionError && (
         <p role="alert" className="mb-3 text-sm text-destructive">
           {actionError}
