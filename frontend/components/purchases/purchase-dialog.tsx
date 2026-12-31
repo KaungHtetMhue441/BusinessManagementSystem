@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
+import { PurchaseReturns } from "@/components/purchases/purchase-returns";
 import { SupplierPayments } from "@/components/purchases/supplier-payments";
 import { ActionForm } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
@@ -22,12 +24,13 @@ interface Props {
 }
 
 export function PurchaseDialog({ id, suppliers, ...props }: Props) {
+  const { t } = useLanguage();
   const existing = useResource<ApiResource<Purchase>>(id ? `/purchases/${id}` : null);
 
   if (id && !existing.data) {
     return (
       <Modal title="Purchase" onClose={props.onClose}>
-        <p role="status">{existing.error ? existing.error.message : "Loading…"}</p>
+        <p role="status">{existing.error ? existing.error.message : t("Loading…")}</p>
       </Modal>
     );
   }
@@ -37,6 +40,7 @@ export function PurchaseDialog({ id, suppliers, ...props }: Props) {
 
 function PurchaseForm({ purchase, suppliers, onSaved, onClose, onPaid }: Omit<Props, "id"> & { purchase?: Purchase; onPaid: () => void }) {
   const { can } = useAuth();
+  const { t } = useLanguage();
   const options = useResource<ApiResource<ProductOption[]>>("/product-options");
   const [lines, setLines] = useState(
     () =>
@@ -51,7 +55,7 @@ function PurchaseForm({ purchase, suppliers, onSaved, onClose, onPaid }: Omit<Pr
   }
 
   async function act(action: "receive" | "cancel", question: string) {
-    if (window.confirm(question)) {
+    if (window.confirm(t(question))) {
       await api(`/purchases/${purchase!.id}/${action}`, { method: "POST" });
       onSaved();
       onClose();
@@ -62,7 +66,7 @@ function PurchaseForm({ purchase, suppliers, onSaved, onClose, onPaid }: Omit<Pr
     <Modal title={purchase ? `${purchase.number} (${purchase.status})` : "New purchase"} onClose={onClose}>
       {!editable ? (
         <>
-          <p className="mb-2 text-sm">Supplier: {purchase?.supplier ?? "—"}</p>
+          <p className="mb-2 text-sm">{t("Supplier")}: {purchase?.supplier ?? "—"}</p>
           <ul className="text-sm">
             {purchase?.items?.map((item, index) => (
               <li key={index} className="flex justify-between gap-2 border-b py-1">
@@ -73,7 +77,7 @@ function PurchaseForm({ purchase, suppliers, onSaved, onClose, onPaid }: Omit<Pr
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-right font-semibold">Total {money(purchase?.total ?? "0")}</p>
+          <p className="mt-2 text-right font-semibold">{t("Total")} {money(purchase?.total ?? "0")}</p>
         </>
       ) : (
         <ActionForm
@@ -120,35 +124,40 @@ function PurchaseForm({ purchase, suppliers, onSaved, onClose, onPaid }: Omit<Pr
                   ))}
                 </SelectField>
                 <div className="flex gap-2">
-                  <Input aria-label="Quantity" placeholder="Qty" inputMode="decimal" value={line.quantity} required onChange={(event) => setLine(line.key, { quantity: event.target.value })} />
-                  <select aria-label="Unit" value={line.unit_id} required onChange={(event) => setLine(line.key, { unit_id: event.target.value })} className="h-9 rounded-md border bg-background px-1 text-sm">
+          <Input aria-label={t("Quantity")} placeholder={t("Qty")} inputMode="decimal" value={line.quantity} required onChange={(event) => setLine(line.key, { quantity: event.target.value })} />
+                  <select aria-label={t("Unit")} value={line.unit_id} required onChange={(event) => setLine(line.key, { unit_id: event.target.value })} className="h-9 rounded-md border bg-background px-1 text-sm">
                     {product?.units.map((unit) => (
                       <option key={unit.unit_id} value={unit.unit_id}>
                         {unit.symbol}
                       </option>
                     ))}
                   </select>
-                  <Input aria-label="Cost per unit" placeholder="Cost each RM" inputMode="decimal" value={line.unit_cost} required onChange={(event) => setLine(line.key, { unit_cost: event.target.value })} />
+                  <Input aria-label={t("Cost per unit")} placeholder={t("Cost each RM")} inputMode="decimal" value={line.unit_cost} required onChange={(event) => setLine(line.key, { unit_cost: event.target.value })} />
                 </div>
                 {lines.length > 1 && (
                   <Button type="button" variant="outline" className="self-start" onClick={() => setLines(lines.filter((other) => other.key !== line.key))}>
-                    Remove line
+                    {t("Remove line")}
                   </Button>
                 )}
               </div>
             );
           })}
           <Button type="button" variant="outline" className="self-start" onClick={() => setLines([...lines, { key: lines.at(-1)!.key + 1, product_id: "", unit_id: "", quantity: "", unit_cost: "" }])}>
-            Add line
+            {t("Add line")}
           </Button>
         </ActionForm>
       )}
-      {purchase?.status === "received" && <SupplierPayments purchase={purchase} onChanged={onPaid} />}
+      {purchase?.status === "received" && (
+        <>
+          <SupplierPayments purchase={purchase} onChanged={onPaid} />
+          <PurchaseReturns purchase={purchase} onChanged={onPaid} />
+        </>
+      )}
       {purchase?.status === "draft" && (
         <div className="mt-5 flex flex-col gap-3 border-t pt-3">
           {can("purchases.receive") && (
             <ActionForm submitLabel="Receive into stock" onSubmit={() => act("receive", "Receive these goods into stock? This cannot be undone.")}>
-              <p className="text-sm text-muted-foreground">Receiving uses the last saved draft ({money(purchase.total)}). Save your changes first.</p>
+              <p className="text-sm text-muted-foreground">{t("Receiving uses the last saved draft")} ({money(purchase.total)}). {t("Save your changes first.")}</p>
             </ActionForm>
           )}
           {can("purchases.cancel") && (

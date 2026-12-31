@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['product_id', 'type', 'quantity', 'unit_cost', 'total_cost', 'quantity_after', 'average_cost_after', 'purchase_item_id', 'order_item_id', 'stock_usage_item_id', 'stock_adjustment_item_id', 'user_id'])]
+#[Fillable(['product_id', 'type', 'quantity', 'unit_cost', 'total_cost', 'quantity_after', 'average_cost_after', 'purchase_item_id', 'order_item_id', 'stock_usage_item_id', 'stock_adjustment_item_id', 'purchase_return_item_id', 'user_id'])]
 class StockMovement extends Model
 {
     use AppendOnly;

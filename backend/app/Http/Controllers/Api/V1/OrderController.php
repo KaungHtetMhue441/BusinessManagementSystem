@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\OrderStatus;
+use App\Enums\OrderType;
+use App\Enums\BusinessArea;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CompleteOrderRequest;
 use App\Http\Requests\OrderRequest;
@@ -10,6 +12,7 @@ use App\Http\Resources\OrderResource;
 use App\Models\Order;
 use App\Services\CheckoutService;
 use App\Services\OrderService;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -23,10 +26,20 @@ class OrderController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
-        $status = $request->validate(['status' => ['nullable', Rule::enum(OrderStatus::class)]])['status'] ?? null;
+        $filters = $request->validate([
+            'status' => ['nullable', Rule::enum(OrderStatus::class)],
+            'order_type' => ['nullable', Rule::enum(OrderType::class)],
+            'business_area' => ['nullable', Rule::enum(BusinessArea::class)],
+            'today' => ['nullable', 'boolean'],
+        ]);
+
+        $today = ($filters['today'] ?? false) ? CarbonImmutable::now('Asia/Kuala_Lumpur')->startOfDay()->utc() : null;
 
         return OrderResource::collection(Order::with('customer')
-            ->when($status, fn (Builder $query) => $query->where('status', $status))
+            ->when($filters['status'] ?? null, fn (Builder $query, mixed $status) => $query->where('status', $status))
+            ->when($filters['order_type'] ?? null, fn (Builder $query, mixed $type) => $query->where('order_type', $type))
+            ->when($filters['business_area'] ?? null, fn (Builder $query, mixed $area) => $query->where('business_area', $area))
+            ->when($today, fn (Builder $query, CarbonImmutable $start) => $query->where('created_at', '>=', $start)->where('created_at', '<', $start->addDay()))
             ->latest('id')
             ->paginate(25)
             ->withQueryString());

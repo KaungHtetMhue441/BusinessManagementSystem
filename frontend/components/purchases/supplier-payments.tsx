@@ -14,7 +14,7 @@ import type { PaymentMethod } from "@/types/order";
 
 export function SupplierPayments({ purchase, onChanged }: { purchase: Purchase; onChanged: () => void }) {
   const { can } = useAuth();
-  const owed = toCents(purchase.total) - toCents(purchase.paid_amount);
+  const owed = toCents(purchase.total) - toCents(purchase.returned_total) - toCents(purchase.paid_amount);
   const canPay = can("payments.create") && owed > 0n;
   const methods = useResource<ApiResource<PaymentMethod[]>>(canPay ? "/payment-methods" : null);
   const idempotencyKey = useRef<string | null>(null);
@@ -22,7 +22,7 @@ export function SupplierPayments({ purchase, onChanged }: { purchase: Purchase; 
   return (
     <section className="mt-5 flex flex-col gap-3 border-t pt-3 text-sm">
       <p>
-        Paid {money(purchase.paid_amount)} · Still owed <strong>{money(fromCents(owed))}</strong>
+        {toCents(purchase.returned_total) > 0n && `Returned ${money(purchase.returned_total)} · `}Paid {money(purchase.paid_amount)} · Still owed <strong>{money(fromCents(owed))}</strong>
       </p>
       {purchase.payments?.map((payment) => (
         <div key={payment.id} className="flex items-center justify-between gap-2 border-b pb-1">
@@ -33,10 +33,12 @@ export function SupplierPayments({ purchase, onChanged }: { purchase: Purchase; 
             <ActionForm
               submitLabel="Reverse"
               onSubmit={async () => {
-                if (window.confirm(`Reverse ${payment.number}?`)) {
-                  await api(`/payments/${payment.id}/reverse`, { method: "POST" });
-                  onChanged();
+                if (!window.confirm(`Reverse ${payment.number}?`)) {
+                  return false;
                 }
+
+                await api(`/payments/${payment.id}/reverse`, { method: "POST" });
+                onChanged();
               }}
             >
               {null}

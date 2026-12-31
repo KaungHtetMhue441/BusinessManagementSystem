@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
 import { Forbidden } from "@/components/forbidden";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,12 +12,14 @@ import type { AuditPage } from "@/types/report";
 
 export function AuditLogList() {
   const { can } = useAuth();
+  const { t } = useLanguage();
   const allowed = can("reports.view_audit_logs");
   const [date, setDate] = useState("");
   const [action, setAction] = useState("");
   const [page, setPage] = useState(1);
+  const deferredAction = useDeferredValue(action);
   const { data, error } = useResource<AuditPage>(
-    allowed ? `/audit-logs?date=${date}&action=${encodeURIComponent(action)}&page=${page}` : null,
+    allowed ? `/audit-logs?date=${date}&action=${encodeURIComponent(deferredAction)}&page=${page}` : null,
   );
   const logs = data?.data;
 
@@ -27,25 +30,25 @@ export function AuditLogList() {
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-xl font-semibold">Audit logs</h1>
-        <Input type="date" aria-label="Date" value={date} onChange={(event) => { setDate(event.target.value); setPage(1); }} className="w-44" />
-        <Input placeholder="Filter by action" aria-label="Action" value={action} onChange={(event) => { setAction(event.target.value); setPage(1); }} className="w-48" />
+        <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("Audit logs")}</h1>
+        <Input type="date" aria-label={t("Date")} value={date} onChange={(event) => { setDate(event.target.value); setPage(1); }} className="w-44" />
+        <Input placeholder={t("Filter by action")} aria-label={t("Action")} value={action} onChange={(event) => { setAction(event.target.value); setPage(1); }} className="w-48" />
       </div>
       {error && <p role="alert">{error.message}</p>}
       {!logs ? (
-        !error && <p role="status">Loading audit logs…</p>
+        !error && <p role="status">{t("Loading audit logs…")}</p>
       ) : (
         <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm whitespace-nowrap">
               <thead>
                 <tr className="border-b">
-                  <th className="py-2 pr-4">Time</th>
-                  <th className="pr-4">User</th>
-                  <th className="pr-4">Action</th>
-                  <th className="pr-4">Subject</th>
-                  <th className="pr-4">Changes</th>
-                  <th>IP</th>
+                  <th>{t("Time")}</th>
+                  <th>{t("User")}</th>
+                  <th>{t("Action")}</th>
+                  <th>{t("Subject")}</th>
+                  <th>{t("Changes")}</th>
+                  <th>{t("IP")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -64,16 +67,16 @@ export function AuditLogList() {
               </tbody>
             </table>
           </div>
-          {logs.data.length === 0 && <p className="py-4 text-muted-foreground">No audit logs match.</p>}
+          {logs.data.length === 0 && <p className="py-4 text-muted-foreground">{t("No audit logs match.")}</p>}
           <div className="mt-3 flex items-center gap-3 text-sm text-muted-foreground">
             <Button variant="outline" disabled={logs.current_page <= 1} onClick={() => setPage(logs.current_page - 1)}>
-              Previous
+              {t("Previous")}
             </Button>
             <span>
-              Page {logs.current_page} of {logs.last_page} · {logs.total} entries
+              {t(`Page ${logs.current_page} of ${logs.last_page}`)} · {logs.total} {t("entries")}
             </span>
             <Button variant="outline" disabled={logs.current_page >= logs.last_page} onClick={() => setPage(logs.current_page + 1)}>
-              Next
+              {t("Next")}
             </Button>
           </div>
         </>

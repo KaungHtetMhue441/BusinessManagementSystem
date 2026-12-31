@@ -5,35 +5,44 @@ namespace Database\Seeders;
 use App\Enums\Role;
 use App\Models\Category;
 use App\Models\Companion;
-use App\Models\CreditApproval;
 use App\Models\Customer;
+use App\Models\InventoryBalance;
 use App\Models\KtvRoom;
 use App\Models\Order;
 use App\Models\PaymentMethod;
 use App\Models\Product;
+use App\Models\Purchase;
 use App\Models\RestaurantTable;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\CheckoutService;
+use App\Services\CreditApprovalService;
 use App\Services\DebtService;
 use App\Services\KtvService;
 use App\Services\OrderService;
 use App\Services\PaymentService;
+use App\Services\PurchaseReturnService;
 use App\Services\PurchaseService;
+use App\Services\StockDocumentService;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 
 /**
- * Realistic demo data for showing the client. Everything goes through the
- * real services so ledgers (stock, debts, payments, audit) stay consistent.
- * Safe to re-run: it stops if products already exist.
+ * A month of realistic demo data for showing the client. Everything goes through the
+ * real services with the clock moved back, so ledgers (stock, debts, payments, audit)
+ * stay consistent. Safe to re-run: it stops if orders already exist.
  */
 class DemoDataSeeder extends Seeder
 {
+    private const HISTORY_DAYS = 30;
+
     private User $admin;
+
+    private CarbonImmutable $now;
 
     /** @var array<string, Product> */
     private array $p = [];
@@ -41,168 +50,89 @@ class DemoDataSeeder extends Seeder
     /** @var array<string, Unit> */
     private array $u = [];
 
-    private PaymentMethod $cash;
+    /** @var array<string, Customer> */
+    private array $c = [];
 
-    private PaymentMethod $qr;
-
-    private PaymentMethod $card;
+    /** @var array<int, int> */
+    private array $methods = [];
 
     public function run(): void
     {
-        if (Order::count() > 0) {
-            $this->command->warn('Demo data already seeded (orders exist). Skipping.');
+        if (app()->isProduction() || Order::exists()) {
+            $this->command?->warn('Demo data skipped: production, or orders already exist.');
 
             return;
         }
 
         $this->admin = User::role(Role::SuperAdmin)->orderBy('id')->firstOrFail();
-        $this->cash = PaymentMethod::where('name', 'Cash')->firstOrFail();
-        $this->qr = PaymentMethod::where('name', 'QR payment')->firstOrFail();
-        $this->card = PaymentMethod::where('name', 'Card')->firstOrFail();
-        $this->u = Unit::pluck('id', 'name')->map(fn ($id) => Unit::find($id))->all();
+        $this->methods = PaymentMethod::orderBy('id')->pluck('id')->all();
+        $this->u = Unit::all()->keyBy('name')->all();
+        $this->now = CarbonImmutable::now('Asia/Kuala_Lumpur');
 
-        $this->catalog();
-        $this->suppliersAndPurchases();
-        $customers = $this->customers();
-        $this->floor();
-        $this->sales($customers);
-        $this->staff();
+        try {
+            DB::transaction(function (): void {
+                $this->at(100, 9);
+                $this->catalog();
+                $this->floor();
+                $this->staff();
+                $this->customers();
+                $this->purchases();
+                $this->history();
+                $this->today();
+            });
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    /**
+     * Moves the clock to a Kuala Lumpur time, never past the real present.
+     */
+    private function at(int $daysAgo, int $hour, int $minute = 0): void
+    {
+        Carbon::setTestNow($this->now->subDays($daysAgo)->setTime($hour, $minute)->min($this->now)->utc());
     }
 
     private function catalog(): void
     {
-        if (Product::where('sku', 'BV-001')->exists()) {
-            $this->p = Product::pluck('id', 'name')->map(fn ($id) => Product::find($id))->all();
+        $category = fn (string $name, string $area) => Category::firstOrCreate(['name' => $name], ['business_area' => $area]);
+        $drinks = $category('Beverages', 'grocery');
+        $snacks = $category('Snacks & Staples', 'grocery');
+        $kitchen = $category('Kitchen', 'restaurant');
+        $bar = $category('Bar & KTV', 'ktv');
 
-            return;
-        }
-
-        $cat = fn (string $name, string $area) => Category::firstOrCreate(['name' => $name], ['business_area' => $area]);
-        $drinks = $cat('Beverages', 'grocery');
-        $snacks = $cat('Snacks & Staples', 'grocery');
-        $kitchen = $cat('Kitchen', 'restaurant');
-        $bar = $cat('Bar & KTV', 'ktv');
-
-        $make = function (array $data, ?array $pack = null): Product {
-            $product = Product::firstOrCreate(['name' => $data['name']], $data);
-            $this->p[$product->name] = $product;
+        $make = function (Category $category, string $sku, string $name, string $unit, string $price, string $type = 'goods', ?string $barcode = null, ?array $pack = null): void {
+            $product = Product::firstOrCreate(['name' => $name], [
+                'category_id' => $category->id, 'base_unit_id' => $this->u[$unit]->id, 'sku' => $sku, 'barcode' => $barcode,
+                'type' => $type, 'track_stock' => $type !== 'menu_item', 'selling_price' => $price,
+            ]);
 
             if ($pack) {
-                $product->units()->create([
-                    'unit_id' => $this->u[$pack[0]]->id,
-                    'factor' => $pack[1],
-                    'selling_price' => $pack[2] ?? null,
-                ]);
+                $product->units()->firstOrCreate(['unit_id' => $this->u[$pack[0]]->id], ['factor' => $pack[1]]);
             }
 
-            return $product;
+            $this->p[$name] = $product;
         };
 
-        $goods = function (string $name, string $sku, string $barcode, string $unit, string $price, Category $cat) {
-            return ['category_id' => $cat->id, 'base_unit_id' => $this->u[$unit]->id, 'sku' => $sku, 'barcode' => $barcode, 'name' => $name, 'type' => 'goods', 'track_stock' => true, 'selling_price' => $price];
-        };
-
-        $make($goods('Coca-Cola 330ml', 'BV-001', '9550001001', 'can', '3.50', $drinks), ['case', '24']);
-        $make($goods('Sprite 330ml', 'BV-002', '9550001002', 'can', '3.50', $drinks), ['case', '24']);
-        $make($goods('Mineral Water 600ml', 'BV-003', '9550001003', 'bottle', '2.00', $drinks), ['pack', '12']);
-        $make($goods('Tiger Beer 320ml', 'BV-004', '9550001004', 'can', '12.00', $bar), ['case', '24']);
-        $make($goods('Carlsberg 320ml', 'BV-005', '9550001005', 'can', '12.50', $bar), ['case', '24']);
-        $make($goods('Nescafe 3-in-1 20s', 'GR-001', '9550002001', 'pack', '15.00', $snacks), ['box', '6']);
-        $make($goods('Lays Chips 150g', 'GR-002', '9550002002', 'pack', '5.50', $snacks));
-        $make($goods('Local Rice 5kg', 'GR-003', '9550002003', 'pack', '38.00', $snacks));
-        $make($goods('Eggs (tray of 30)', 'GR-004', '9550002004', 'pack', '14.00', $snacks));
-        $make($goods('Fresh Apples', 'GR-005', '9550002005', 'kilogram', '12.90', $snacks));
-        $make($goods('Cooking Oil 2L', 'GR-006', '9550002006', 'bottle', '18.50', $snacks));
-        $make(['category_id' => $kitchen->id, 'base_unit_id' => $this->u['kilogram']->id, 'sku' => 'RM-001', 'name' => 'Chicken (raw)', 'type' => 'raw_material', 'track_stock' => true, 'selling_price' => '0.00']);
-        $make(['category_id' => $kitchen->id, 'base_unit_id' => $this->u['kilogram']->id, 'sku' => 'RM-002', 'name' => 'Jasmine Rice (raw)', 'type' => 'raw_material', 'track_stock' => true, 'selling_price' => '0.00']);
-
-        $menu = fn (string $name, string $sku, string $price) => $make(['category_id' => $kitchen->id, 'base_unit_id' => $this->u['piece']->id, 'sku' => $sku, 'name' => $name, 'type' => 'menu_item', 'track_stock' => false, 'selling_price' => $price]);
-        $menu('Nasi Lemak', 'MN-001', '6.00');
-        $menu('Fried Rice', 'MN-002', '9.00');
-        $menu('Tom Yum Soup', 'MN-003', '15.00');
-        $menu('Grilled Chicken Chop', 'MN-004', '18.00');
-        $menu('Iced Lemon Tea', 'MN-005', '4.00');
-        $menu('Tomyum Fried Noodle', 'MN-006', '11.00');
-    }
-
-    private function suppliersAndPurchases(): void
-    {
-        $abc = Supplier::firstOrCreate(['name' => 'ABC Beverage Supply'], ['phone' => '03-7788 9900', 'address' => 'Shah Alam, Selangor']);
-        $fresh = Supplier::firstOrCreate(['name' => 'Fresh Food Distributors'], ['phone' => '03-5566 1122', 'address' => 'Petaling Jaya']);
-
-        if ($abc->purchases()->exists()) {
-            return;
-        }
-        $purchases = app(PurchaseService::class);
-        $payments = app(PaymentService::class);
-
-        $po1 = $purchases->saveDraft($this->admin, [
-            'supplier_id' => $abc->id, 'note' => 'Weekly drinks restock',
-            'items' => [
-                ['product_id' => $this->p['Coca-Cola 330ml']->id, 'unit_id' => $this->u['case']->id, 'quantity' => '5', 'unit_cost' => '48.00'],
-                ['product_id' => $this->p['Sprite 330ml']->id, 'unit_id' => $this->u['case']->id, 'quantity' => '3', 'unit_cost' => '48.00'],
-                ['product_id' => $this->p['Mineral Water 600ml']->id, 'unit_id' => $this->u['pack']->id, 'quantity' => '10', 'unit_cost' => '9.00'],
-                ['product_id' => $this->p['Tiger Beer 320ml']->id, 'unit_id' => $this->u['case']->id, 'quantity' => '4', 'unit_cost' => '216.00'],
-                ['product_id' => $this->p['Carlsberg 320ml']->id, 'unit_id' => $this->u['case']->id, 'quantity' => '2', 'unit_cost' => '228.00'],
-            ],
-        ]);
-        $purchases->receive($this->admin, $po1);
-        $po1->forceFill(['created_at' => now()->subDays(6)])->save();
-
-        $po2 = $purchases->saveDraft($this->admin, [
-            'supplier_id' => $fresh->id,
-            'items' => [
-                ['product_id' => $this->p['Nescafe 3-in-1 20s']->id, 'unit_id' => $this->u['box']->id, 'quantity' => '2', 'unit_cost' => '66.00'],
-                ['product_id' => $this->p['Lays Chips 150g']->id, 'unit_id' => $this->u['pack']->id, 'quantity' => '20', 'unit_cost' => '3.80'],
-                ['product_id' => $this->p['Local Rice 5kg']->id, 'unit_id' => $this->u['pack']->id, 'quantity' => '8', 'unit_cost' => '30.00'],
-                ['product_id' => $this->p['Eggs (tray of 30)']->id, 'unit_id' => $this->u['pack']->id, 'quantity' => '10', 'unit_cost' => '10.50'],
-                ['product_id' => $this->p['Fresh Apples']->id, 'unit_id' => $this->u['kilogram']->id, 'quantity' => '15', 'unit_cost' => '8.50'],
-                ['product_id' => $this->p['Cooking Oil 2L']->id, 'unit_id' => $this->u['bottle']->id, 'quantity' => '12', 'unit_cost' => '14.00'],
-                ['product_id' => $this->p['Chicken (raw)']->id, 'unit_id' => $this->u['kilogram']->id, 'quantity' => '25', 'unit_cost' => '9.20'],
-                ['product_id' => $this->p['Jasmine Rice (raw)']->id, 'unit_id' => $this->u['kilogram']->id, 'quantity' => '50', 'unit_cost' => '4.80'],
-            ],
-        ]);
-        $purchases->receive($this->admin, $po2);
-        $po2->forceFill(['created_at' => now()->subDays(2)])->save();
-
-        $pay = $payments->paySupplier($this->admin, $po1, [
-            'payment_method_id' => $this->card->id, 'amount' => '1000.00', 'idempotency_key' => (string) Str::uuid(),
-        ]);
-        DB::table('payments')->where('id', $pay->id)->update(['paid_at' => now()->subDays(4)]);
-    }
-
-    /**
-     * @return array<string, Customer>
-     */
-    private function customers(): array
-    {
-        $customers = [
-            'regular' => Customer::firstOrCreate(['code' => 'C-001'], ['name' => 'Aunty Kim', 'phone' => '012-345 6789', 'credit_limit' => '500.00']),
-            'shop' => Customer::firstOrCreate(['code' => 'C-002'], ['name' => 'Kedai Runcit Ah Seng', 'phone' => '016-777 8888', 'credit_limit' => '2000.00']),
-            'hawker' => Customer::firstOrCreate(['code' => 'C-003'], ['name' => 'Stall 12 Food Court', 'phone' => '019-222 3344', 'credit_limit' => '300.00']),
-            'member' => Customer::firstOrCreate(['code' => 'C-004'], ['name' => 'Mr. Raju', 'phone' => '011-5555 6677', 'credit_limit' => '150.00']),
-            'vip' => Customer::firstOrCreate(['code' => 'C-005'], ['name' => 'Tan Brothers Trading', 'phone' => '03-3344 5566', 'credit_limit' => '5000.00']),
-        ];
-
-        $debts = app(DebtService::class);
-
-        if (! $customers['shop']->debts()->exists()) {
-            $old1 = $debts->addOpeningBalance($this->admin, $customers['shop'], '850.00', 'Balance carried from old ledger');
-            DB::table('debts')->where('id', $old1->id)->update(['created_at' => now()->subDays(45)]);
-            DB::table('debt_transactions')->where('debt_id', $old1->id)->update(['created_at' => now()->subDays(45)]);
-            $repay = $debts->repay($this->admin, $customers['shop'], [
-                'amount' => '300.00', 'payment_method_id' => $this->cash->id, 'idempotency_key' => (string) Str::uuid(),
-            ]);
-            DB::table('payments')->where('id', $repay->id)->update(['paid_at' => now()->subDays(10)]);
-            DB::table('debt_transactions')->where('payment_id', $repay->id)->update(['created_at' => now()->subDays(10)]);
-        }
-
-        if (! $customers['hawker']->debts()->exists()) {
-            $old2 = $debts->addOpeningBalance($this->admin, $customers['hawker'], '220.00', 'Old balance');
-            DB::table('debts')->where('id', $old2->id)->update(['created_at' => now()->subDays(75)]);
-        }
-
-        return $customers;
+        $make($drinks, 'BV-001', 'Coca-Cola 330ml', 'can', '3.50', barcode: '9550001001', pack: ['case', '24']);
+        $make($drinks, 'BV-002', 'Sprite 330ml', 'can', '3.50', barcode: '9550001002', pack: ['case', '24']);
+        $make($drinks, 'BV-003', 'Mineral Water 600ml', 'bottle', '2.00', barcode: '9550001003', pack: ['pack', '12']);
+        $make($bar, 'BV-004', 'Tiger Beer 320ml', 'can', '12.00', barcode: '9550001004', pack: ['case', '24']);
+        $make($bar, 'BV-005', 'Carlsberg 320ml', 'can', '12.50', barcode: '9550001005', pack: ['case', '24']);
+        $make($snacks, 'GR-001', 'Nescafe 3-in-1 20s', 'pack', '15.00', barcode: '9550002001', pack: ['box', '6']);
+        $make($snacks, 'GR-002', 'Lays Chips 150g', 'pack', '5.50', barcode: '9550002002');
+        $make($snacks, 'GR-003', 'Local Rice 5kg', 'pack', '38.00', barcode: '9550002003');
+        $make($snacks, 'GR-004', 'Eggs (tray of 30)', 'pack', '14.00', barcode: '9550002004');
+        $make($snacks, 'GR-005', 'Fresh Apples', 'kilogram', '12.90', barcode: '9550002005');
+        $make($snacks, 'GR-006', 'Cooking Oil 2L', 'bottle', '18.50', barcode: '9550002006');
+        $make($kitchen, 'RM-001', 'Chicken (raw)', 'kilogram', '0.00', 'raw_material');
+        $make($kitchen, 'RM-002', 'Jasmine Rice (raw)', 'kilogram', '0.00', 'raw_material');
+        $make($kitchen, 'MN-001', 'Nasi Lemak', 'piece', '6.00', 'menu_item');
+        $make($kitchen, 'MN-002', 'Fried Rice', 'piece', '9.00', 'menu_item');
+        $make($kitchen, 'MN-003', 'Tom Yum Soup', 'piece', '15.00', 'menu_item');
+        $make($kitchen, 'MN-004', 'Grilled Chicken Chop', 'piece', '18.00', 'menu_item');
+        $make($kitchen, 'MN-005', 'Iced Lemon Tea', 'piece', '4.00', 'menu_item');
+        $make($kitchen, 'MN-006', 'Tomyum Fried Noodle', 'piece', '11.00', 'menu_item');
     }
 
     private function floor(): void
@@ -221,125 +151,302 @@ class DemoDataSeeder extends Seeder
         }
     }
 
-    /**
-     * @param  array<string, Customer>  $customers
-     */
-    private function sales(array $customers): void
+    private function staff(): void
     {
-        $orders = app(OrderService::class);
-        $checkout = app(CheckoutService::class);
+        foreach ([['Demo Manager', 'manager@demo.test', Role::Manager], ['Demo Cashier', 'cashier@demo.test', Role::Cashier]] as [$name, $email, $role]) {
+            User::firstOrCreate(['email' => $email], ['name' => $name, 'password' => bcrypt('demo12345')])->assignRole($role);
+        }
+    }
+
+    private function customers(): void
+    {
+        foreach ([
+            'regular' => ['C-001', 'Aunty Kim', '012-345 6789', '500.00'],
+            'shop' => ['C-002', 'Kedai Runcit Ah Seng', '016-777 8888', '2000.00'],
+            'hawker' => ['C-003', 'Stall 12 Food Court', '019-222 3344', '300.00'],
+            'member' => ['C-004', 'Mr. Raju', '011-5555 6677', '150.00'],
+            'trader' => ['C-005', 'Tan Brothers Trading', '03-3344 5566', '5000.00'],
+        ] as $key => [$code, $name, $phone, $limit]) {
+            $this->c[$key] = Customer::firstOrCreate(['code' => $code], ['name' => $name, 'phone' => $phone, 'credit_limit' => $limit]);
+        }
+
+        // Old balances of different ages, so the debt aging report fills every column.
+        foreach ([['trader', 100, '1200.00'], ['hawker', 75, '220.00'], ['shop', 45, '850.00'], ['regular', 20, '96.50']] as [$key, $daysAgo, $amount]) {
+            if (! $this->c[$key]->debts()->exists()) {
+                $this->at($daysAgo, 11);
+                app(DebtService::class)->addOpeningBalance($this->admin, $this->c[$key], $amount, 'Balance carried from old ledger');
+            }
+        }
+    }
+
+    private function purchases(): void
+    {
+        $beverages = Supplier::firstOrCreate(['name' => 'ABC Beverage Supply'], ['phone' => '03-7788 9900', 'address' => 'Shah Alam, Selangor']);
+        $groceries = Supplier::firstOrCreate(['name' => 'Fresh Mart Wholesale'], ['phone' => '03-5566 1122', 'address' => 'Klang, Selangor']);
+
+        $this->at(35, 9);
+        $drinks = $this->receive($beverages, [
+            ['Coca-Cola 330ml', 'case', '6', '48.00'], ['Sprite 330ml', 'case', '5', '48.00'], ['Mineral Water 600ml', 'pack', '14', '9.00'],
+            ['Tiger Beer 320ml', 'case', '9', '216.00'], ['Carlsberg 320ml', 'case', '4', '228.00'],
+        ]);
+        $this->at(35, 10);
+        $stock = $this->receive($groceries, [
+            ['Nescafe 3-in-1 20s', 'box', '7', '66.00'], ['Lays Chips 150g', 'pack', '90', '3.80'], ['Local Rice 5kg', 'pack', '30', '30.00'],
+            ['Eggs (tray of 30)', 'pack', '30', '10.50'], ['Fresh Apples', 'kilogram', '30', '8.50'], ['Cooking Oil 2L', 'bottle', '30', '14.00'],
+            ['Chicken (raw)', 'kilogram', '40', '9.20'], ['Jasmine Rice (raw)', 'kilogram', '80', '4.80'],
+        ]);
+
+        $this->at(32, 15);
+        $this->pay($drinks, '2000.00', 1);
+        $this->pay($stock, $stock->total, 1);
+    }
+
+    private function history(): void
+    {
+        $baskets = [
+            [['Local Rice 5kg', '1'], ['Cooking Oil 2L', '1']],
+            [['Nescafe 3-in-1 20s', '1'], ['Lays Chips 150g', '2']],
+            [['Coca-Cola 330ml', '6'], ['Fresh Apples', '1.250']],
+            [['Mineral Water 600ml', '3'], ['Eggs (tray of 30)', '1']],
+            [['Sprite 330ml', '4'], ['Lays Chips 150g', '1']],
+            [['Carlsberg 320ml', '4']],
+        ];
+        $meals = [
+            [['Nasi Lemak', '2'], ['Iced Lemon Tea', '2']],
+            [['Grilled Chicken Chop', '2'], ['Tom Yum Soup', '1'], ['Mineral Water 600ml', '2']],
+            [['Fried Rice', '3'], ['Coca-Cola 330ml', '3']],
+            [['Tomyum Fried Noodle', '2'], ['Iced Lemon Tea', '2']],
+        ];
+        $sold = 0;
+
+        for ($day = self::HISTORY_DAYS; $day >= 1; $day--) {
+            if ($day % 7 === 0) {
+                $this->at($day, 9, 30);
+                app(StockDocumentService::class)->recordUsage($this->admin, [
+                    'business_area' => 'restaurant', 'note' => 'Weekly kitchen usage', 'idempotency_key' => (string) Str::uuid(),
+                    'items' => [
+                        ['product_id' => $this->p['Chicken (raw)']->id, 'quantity' => '6.500'],
+                        ['product_id' => $this->p['Jasmine Rice (raw)']->id, 'quantity' => '12'],
+                    ],
+                ]);
+            }
+
+            $this->at($day, 10, 15);
+            $this->sell($baskets[$day % 6], $sold++);
+
+            $this->at($day, 12, 30);
+            $this->sell($meals[$day % 4], $sold++, ['business_area' => 'restaurant', 'order_type' => 'dine_in', 'restaurant_table_id' => $this->table('T-3')]);
+
+            $this->at($day, 14, 40);
+            $this->sell($baskets[($day + 2) % 6], $sold++);
+
+            if ($day === 3) {
+                $this->at($day, 15, 30);
+                $mistake = $this->sell([['Local Rice 5kg', '1']], 0);
+                app(CheckoutService::class)->void($this->admin, $mistake, 'Wrong product scanned');
+            }
+
+            if ($day % 5 === 0) {
+                $this->at($day, 16);
+                $this->sell([['Tiger Beer 320ml', '10'], ['Nescafe 3-in-1 20s', '2']], 0, ['customer_id' => $this->c['shop']->id], '50.00');
+            }
+
+            // Busier on some days, so the sales chart is not flat.
+            if ($day % 3 !== 0) {
+                $this->at($day, 17, 20);
+                $this->sell($baskets[($day + 4) % 6], $sold++);
+            }
+
+            if (in_array($day, [18, 8], true)) {
+                $this->at($day, 18);
+                app(DebtService::class)->repay($this->admin, $this->c['shop'], [
+                    'amount' => '300.00', 'payment_method_id' => $this->methods[0], 'idempotency_key' => (string) Str::uuid(),
+                ]);
+            }
+
+            if ($day % 2 === 0) {
+                $this->at($day, 19, 10);
+                $this->sell($meals[($day + 1) % 4], $sold++, ['business_area' => 'restaurant', 'order_type' => 'takeaway']);
+            }
+
+            if ($day % 3 === 1) {
+                $this->ktvNight($day, $sold++);
+            }
+
+            if ($day === 12) {
+                $this->restock();
+            }
+        }
+    }
+
+    private function restock(): void
+    {
+        $supplier = Supplier::where('name', 'ABC Beverage Supply')->firstOrFail();
+        $this->at(12, 23);
+        $purchase = $this->receive($supplier, [['Coca-Cola 330ml', 'case', '2', '49.00'], ['Tiger Beer 320ml', 'case', '3', '218.00']]);
+
+        app(PurchaseReturnService::class)->create($this->admin, $purchase, [
+            'reason' => 'Dented cans', 'idempotency_key' => (string) Str::uuid(),
+            'items' => [['purchase_item_id' => $purchase->items()->where('product_id', $this->p['Coca-Cola 330ml']->id)->value('id'), 'quantity' => '1']],
+        ]);
+        $this->pay($purchase, '300.00', 2);
+    }
+
+    private function ktvNight(int $day, int $sold): void
+    {
         $ktv = app(KtvService::class);
+        $rooms = ['VIP-1', 'VIP-3', 'STD-1'];
 
-        $sale = function (array $lines, array $extra = []) use ($orders) {
-            return $orders->save($this->admin, [
-                'business_area' => 'grocery', 'order_type' => 'retail', 'idempotency_key' => (string) Str::uuid(),
-                'items' => $lines, ...$extra,
-            ]);
-        };
+        $this->at($day, 20);
+        $session = $ktv->open($this->admin, ['ktv_room_id' => KtvRoom::where('name', $rooms[intdiv($day, 3) % 3])->value('id')]);
+        $ktv->addCompanion($this->admin, $session, Companion::where('name', $day % 2 ? 'Susi' : 'Aye')->value('id'), '2');
+        $this->addToSession($session->order, [['Tiger Beer 320ml', '6'], ['Lays Chips 150g', '2']]);
 
-        $line = fn (string $product, string $qty, ?Unit $unit = null) => [
-            'product_id' => $this->p[$product]->id, 'unit_id' => ($unit ?? $this->p[$product]->baseUnit)->id, 'quantity' => $qty,
-        ];
+        $this->at($day, 21, 15 + $day % 40);
+        $order = $ktv->close($session);
+        app(CheckoutService::class)->complete($this->admin, $order, [['payment_method_id' => $this->method($sold), 'amount' => $order->total]], '0');
+    }
 
-        // Recent completed grocery sales — spread across the week for the reports.
-        $history = [
-            [-7, [$line('Local Rice 5kg', '1'), $line('Cooking Oil 2L', '1')], $this->cash],
-            [-5, [$line('Nescafe 3-in-1 20s', '2'), $line('Lays Chips 150g', '4')], $this->qr],
-            [-3, [$line('Coca-Cola 330ml', '6'), $line('Eggs (tray of 30)', '1'), $line('Fresh Apples', '1.250')], $this->cash],
-            [-1, [$line('Carlsberg 320ml', '4'), $line('Lays Chips 150g', '3')], $this->card],
-        ];
-
-        foreach ($history as [$daysAgo, $lines, $method]) {
-            $order = $sale($lines);
-            $checkout->complete($this->admin, $order, [['payment_method_id' => $method->id, 'amount' => $order->total]], '0');
-            $at = now()->subDays(abs($daysAgo))->setHour(14)->setMinute(20);
-            $order->forceFill(['created_at' => $at])->save();
-            DB::table('payments')->where('order_id', $order->id)->update(['paid_at' => $at]);
+    private function today(): void
+    {
+        foreach ([
+            [9, [['Mineral Water 600ml', '3'], ['Coca-Cola 330ml', '2']]],
+            [10, [['Fresh Apples', '0.850'], ['Eggs (tray of 30)', '1']]],
+            [11, [['Tiger Beer 320ml', '6'], ['Sprite 330ml', '4']]],
+        ] as $index => [$hour, $lines]) {
+            $this->at(0, $hour, 40);
+            $this->sell($lines, $index);
         }
 
-        // Today's sales.
-        $today = [
-            [$line('Mineral Water 600ml', '3'), $line('Coca-Cola 330ml', '2'), $this->cash, '09'],
-            [$line('Fresh Apples', '0.850'), $line('Eggs (tray of 30)', '1'), $this->qr, '10'],
-            [$line('Tiger Beer 320ml', '6'), $line('Sprite 330ml', '4'), $this->cash, '11'],
-        ];
+        $this->at(0, 12, 15);
+        $this->sell([['Grilled Chicken Chop', '1'], ['Iced Lemon Tea', '1']], 2, ['business_area' => 'restaurant', 'order_type' => 'dine_in', 'restaurant_table_id' => $this->table('T-1')]);
 
-        foreach ($today as [$lineA, $lineB, $method, $hour]) {
-            $order = $sale([$lineA, $lineB]);
-            $checkout->complete($this->admin, $order, [['payment_method_id' => $method->id, 'amount' => $order->total]], '0');
-            $order->forceFill(['created_at' => now()->setHour((int) $hour)->setMinute(40)])->save();
-            DB::table('payments')->where('order_id', $order->id)->update(['paid_at' => now()->setHour((int) $hour)->setMinute(40)]);
-        }
+        // Leaves a few products under the dashboard's low stock line.
+        $this->at(0, 12, 30);
+        $this->countDownTo(['Lays Chips 150g' => '6', 'Eggs (tray of 30)' => '4', 'Local Rice 5kg' => '7']);
 
-        // A voided order so reports show the void column.
-        $mistake = $sale([$line('Local Rice 5kg', '1')]);
-        $checkout->complete($this->admin, $mistake, [['payment_method_id' => $this->cash->id, 'amount' => $mistake->total]], '0');
-        $checkout->void($this->admin, $mistake, 'Wrong product scanned');
-
-        // A credit sale inside the limit, partly repaid already.
-        $credit = $sale([$line('Tiger Beer 320ml', '10'), $line('Nescafe 3-in-1 20s', '2')], ['customer_id' => $customers['shop']->id]);
-        $checkout->complete($this->admin, $credit, [['payment_method_id' => $this->cash->id, 'amount' => '50.00']], '100.00');
-
-        // An open dine-in order still on a table (waiter is about to take payment).
-        $table = RestaurantTable::where('label', 'T-2')->firstOrFail();
-        $orders->save($this->admin, [
-            'business_area' => 'restaurant', 'order_type' => 'dine_in', 'restaurant_table_id' => $table->id,
-            'idempotency_key' => (string) Str::uuid(),
-            'items' => [$line('Nasi Lemak', '2'), $line('Iced Lemon Tea', '2'), $line('Fried Rice', '1')],
+        app(PurchaseService::class)->saveDraft($this->admin, [
+            'supplier_id' => Supplier::where('name', 'Fresh Mart Wholesale')->value('id'),
+            'items' => [
+                ['product_id' => $this->p['Lays Chips 150g']->id, 'unit_id' => $this->u['pack']->id, 'quantity' => '40', 'unit_cost' => '3.80'],
+                ['product_id' => $this->p['Eggs (tray of 30)']->id, 'unit_id' => $this->u['pack']->id, 'quantity' => '20', 'unit_cost' => '10.50'],
+            ],
         ]);
 
-        // A finished dine-in from yesterday.
-        $table2 = RestaurantTable::where('label', 'T-3')->firstOrFail();
-        $dinner = $orders->save($this->admin, [
-            'business_area' => 'restaurant', 'order_type' => 'dine_in', 'restaurant_table_id' => $table2->id,
-            'idempotency_key' => (string) Str::uuid(),
-            'items' => [$line('Grilled Chicken Chop', '2'), $line('Tom Yum Soup', '1'), $line('Mineral Water 600ml', '2')],
-        ]);
-        $checkout->complete($this->admin, $dinner, [['payment_method_id' => $this->qr->id, 'amount' => $dinner->total]], '0');
-        $at = now()->subDay()->setHour(20)->setMinute(5);
-        $dinner->forceFill(['created_at' => $at])->save();
-        DB::table('payments')->where('order_id', $dinner->id)->update(['paid_at' => $at]);
+        Carbon::setTestNow($this->now->subMinutes(50)->utc());
+        $ktv = app(KtvService::class);
+        $live = $ktv->open($this->admin, ['ktv_room_id' => KtvRoom::where('name', 'VIP-2')->value('id')]);
+        $ktv->addCompanion($this->admin, $live, Companion::where('name', 'May')->value('id'), '1');
+        $this->addToSession($live->order, [['Tiger Beer 320ml', '4'], ['Lays Chips 150g', '2']]);
 
-        // A closed KTV session from yesterday: 96 min in VIP-1 plus a companion, billed and paid.
-        $room = KtvRoom::where('name', 'VIP-1')->firstOrFail();
-        $session = $ktv->open($this->admin, ['ktv_room_id' => $room->id]);
-        $susi = Companion::where('name', 'Susi')->firstOrFail();
-        $ktv->addCompanion($this->admin, $session, $susi->id, '2');
-        $session->rooms()->first()->forceFill(['started_at' => now()->subDay()->setHour(21)->setMinute(0)])->save();
-        $ktvOrder = $ktv->close($session);
-        $ktvOrder->items()->whereNull('voided_at')->update(['created_at' => $at]);
-        $checkout->complete($this->admin, $ktvOrder, [['payment_method_id' => $this->card->id, 'amount' => $ktvOrder->total]], '0');
-        $ktvOrder->forceFill(['created_at' => now()->subDay()->setHour(22)->setMinute(40)])->save();
-        DB::table('payments')->where('order_id', $ktvOrder->id)->update(['paid_at' => now()->subDay()->setHour(22)->setMinute(40)]);
+        Carbon::setTestNow($this->now->utc());
+        $this->order([['Nasi Lemak', '2'], ['Iced Lemon Tea', '2'], ['Fried Rice', '1']], ['business_area' => 'restaurant', 'order_type' => 'dine_in', 'restaurant_table_id' => $this->table('T-2')]);
 
-        // A live KTV session running right now.
-        $live = $ktv->open($this->admin, ['ktv_room_id' => KtvRoom::where('name', 'VIP-2')->firstOrFail()->id]);
-        $ktv->addCompanion($this->admin, $live, Companion::where('name', 'May')->firstOrFail()->id, '1');
-        $orders->save($this->admin, [
-            'business_area' => 'ktv', 'order_type' => 'ktv_session',
-            'items' => [$line('Tiger Beer 320ml', '4'), $line('Lays Chips 150g', '2')],
-        ], $live->order()->firstOrFail());
+        // Over Mr. Raju's RM 150 limit, waiting for approval.
+        $big = $this->order([['Local Rice 5kg', '3'], ['Cooking Oil 2L', '2']], ['customer_id' => $this->c['member']->id]);
+        app(CreditApprovalService::class)->request($this->admin, $big, $big->total);
+    }
 
-        // An open order asking for credit over the limit — pending approval for the demo.
-        $big = $sale([$line('Local Rice 5kg', '3'), $line('Cooking Oil 2L', '2')], ['customer_id' => $customers['member']->id]);
-        try {
-            $checkout->complete($this->admin, $big, [], (string) $big->total);
-        } catch (ValidationException) {
-            // Expected — over the RM 150 limit.
-        }
-        CreditApproval::create([
-            'order_id' => $big->id, 'customer_id' => $customers['member']->id, 'amount' => $big->total,
-            'credit_limit_at_request' => $customers['member']->credit_limit,
-            'balance_at_request' => $customers['member']->debt_balance,
-            'status' => 'pending', 'requested_by' => $this->admin->id,
+    /**
+     * @param  array<int, array{0: string, 1: string}>  $lines  Product name and quantity in its base unit.
+     * @return array<int, array<string, mixed>>
+     */
+    private function items(array $lines): array
+    {
+        return array_map(fn (array $line): array => [
+            'product_id' => $this->p[$line[0]]->id, 'unit_id' => $this->p[$line[0]]->base_unit_id, 'quantity' => $line[1],
+        ], $lines);
+    }
+
+    /**
+     * @param  array<int, array{0: string, 1: string}>  $lines
+     * @param  array<string, mixed>  $extra
+     */
+    private function order(array $lines, array $extra = []): Order
+    {
+        return app(OrderService::class)->save($this->admin, [
+            'business_area' => 'grocery', 'order_type' => 'retail', 'idempotency_key' => (string) Str::uuid(),
+            'items' => $this->items($lines), ...$extra,
         ]);
     }
 
-    private function staff(): void
+    /**
+     * A completed sale, paid in full unless a smaller amount is given; the rest is credit.
+     *
+     * @param  array<int, array{0: string, 1: string}>  $lines
+     * @param  array<string, mixed>  $extra
+     */
+    private function sell(array $lines, int $sold, array $extra = [], ?string $paid = null): Order
     {
-        $manager = User::create(['name' => 'Demo Manager', 'email' => 'manager@demo.test', 'password' => bcrypt('demo12345')]);
-        $manager->assignRole(Role::Manager);
-        $cashier = User::create(['name' => 'Demo Cashier', 'email' => 'cashier@demo.test', 'password' => bcrypt('demo12345')]);
-        $cashier->assignRole(Role::Cashier);
+        $order = $this->order($lines, $extra);
+        $paid ??= $order->total;
+
+        return app(CheckoutService::class)->complete($this->admin, $order,
+            [['payment_method_id' => $this->method($sold), 'amount' => $paid]], bcsub($order->total, $paid, 2));
+    }
+
+    private function method(int $sold): int
+    {
+        return $this->methods[$sold % count($this->methods)];
+    }
+
+    /**
+     * @param  array<int, array{0: string, 1: string}>  $lines
+     */
+    private function addToSession(Order $order, array $lines): void
+    {
+        app(OrderService::class)->save($this->admin, [
+            'business_area' => 'ktv', 'order_type' => 'ktv_session', 'items' => $this->items($lines),
+        ], $order);
+    }
+
+    private function table(string $label): int
+    {
+        return RestaurantTable::where('label', $label)->value('id');
+    }
+
+    /**
+     * @param  array<int, array{0: string, 1: string, 2: string, 3: string}>  $lines  Product, unit, quantity and unit cost.
+     */
+    private function receive(Supplier $supplier, array $lines): Purchase
+    {
+        $purchases = app(PurchaseService::class);
+        $draft = $purchases->saveDraft($this->admin, [
+            'supplier_id' => $supplier->id,
+            'items' => array_map(fn (array $line): array => [
+                'product_id' => $this->p[$line[0]]->id, 'unit_id' => $this->u[$line[1]]->id, 'quantity' => $line[2], 'unit_cost' => $line[3],
+            ], $lines),
+        ]);
+
+        return $purchases->receive($this->admin, $draft);
+    }
+
+    private function pay(Purchase $purchase, string $amount, int $method): void
+    {
+        app(PaymentService::class)->paySupplier($this->admin, $purchase, [
+            'payment_method_id' => $this->method($method), 'amount' => $amount, 'idempotency_key' => (string) Str::uuid(),
+        ]);
+    }
+
+    /**
+     * @param  array<string, string>  $targets  Product name and the quantity the shelf count found.
+     */
+    private function countDownTo(array $targets): void
+    {
+        $items = [];
+
+        foreach ($targets as $name => $target) {
+            $change = bcsub($target, InventoryBalance::where('product_id', $this->p[$name]->id)->value('quantity') ?? '0', 3);
+
+            if (bccomp($change, '0', 3) < 0) {
+                $items[] = ['product_id' => $this->p[$name]->id, 'quantity_change' => $change];
+            }
+        }
+
+        if ($items) {
+            app(StockDocumentService::class)->adjust($this->admin, [
+                'reason' => 'Stock count correction', 'idempotency_key' => (string) Str::uuid(), 'items' => $items,
+            ]);
+        }
     }
 }

@@ -131,6 +131,7 @@ class DebtService
             }
 
             $customer = $this->lock($payment->customer_id);
+            $payment = Payment::lockForUpdate()->findOrFail($payment->id);
 
             if ($payment->reversal()->exists()) {
                 throw ValidationException::withMessages(['payment' => 'This payment has already been reversed.']);

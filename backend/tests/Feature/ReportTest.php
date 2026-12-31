@@ -189,6 +189,52 @@ class ReportTest extends TestCase
         $this->assertStringContainsString('product,sku,type,quantity', $response->streamedContent());
     }
 
+    public function test_reports_export_as_pdf(): void
+    {
+        $this->completedOrder('7.00');
+
+        foreach (['daily-sales', 'product-sales', 'stock-movements'] as $report) {
+            $response = $this->actingAs($this->admin)->get("/api/v1/reports/{$report}?export=1&format=pdf");
+
+            $response->assertOk()->assertHeader('content-type', 'application/pdf');
+            $this->assertStringStartsWith('%PDF', $response->streamedContent());
+        }
+
+        $this->actingAs($this->cashier)->getJson('/api/v1/reports/daily-sales?export=1&format=pdf')->assertForbidden();
+    }
+
+    public function test_daily_sales_counts_an_order_on_the_day_it_was_paid(): void
+    {
+        $order = $this->completedOrder('7.00');
+        $order->forceFill([
+            'created_at' => now('Asia/Kuala_Lumpur')->subDay()->utc(),
+            'completed_at' => now(),
+        ])->save();
+
+        $today = $this->actingAs($this->accountant)->getJson('/api/v1/reports/daily-sales')->assertOk()->json('data.sales');
+        $yesterday = $this->actingAs($this->accountant)
+            ->getJson('/api/v1/reports/daily-sales?date='.now('Asia/Kuala_Lumpur')->subDay()->toDateString())
+            ->assertOk()->json('data.sales');
+
+        $this->assertSame(1, $today['orders']);
+        $this->assertSame('7.00', $today['net']);
+        $this->assertSame(0, $yesterday['orders']);
+    }
+
+    public function test_purchase_report_ignores_drafts(): void
+    {
+        $supplier = Supplier::create(['name' => 'Draft Supp']);
+        $this->actingAs($this->admin)->postJson('/api/v1/purchases', [
+            'supplier_id' => $supplier->id,
+            'items' => [['product_id' => $this->cola->id, 'unit_id' => $this->cola->base_unit_id, 'quantity' => '10', 'unit_cost' => '2']],
+        ])->assertCreated();
+
+        $data = $this->actingAs($this->accountant)->getJson('/api/v1/reports/purchases')->assertOk()->json('data');
+
+        $this->assertSame([], $data['lines']);
+        $this->assertSame('0.00', $data['total']);
+    }
+
     public function test_audit_logs_need_the_audit_permission(): void
     {
         $this->actingAs($this->manager)->getJson('/api/v1/audit-logs')->assertForbidden();

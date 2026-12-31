@@ -21,4 +21,18 @@ class Decimal
     {
         return self::round(bcdiv($a, $b, 10), $scale);
     }
+
+    /**
+     * @param  iterable<int|string, mixed>  $values
+     */
+    public static function sum(iterable $values, int $scale = 2): string
+    {
+        $total = bcadd('0', '0', $scale);
+
+        foreach ($values as $value) {
+            $total = bcadd($total, (string) $value, $scale);
+        }
+
+        return $total;
+    }
 }

@@ -12,7 +12,11 @@ export interface Customer {
   available_credit: string;
 }
 
-export type CustomerPage = Paginated<Customer> & { total_debt: string };
+export type CustomerPage = Paginated<Customer> & {
+  total_customers: number;
+  owing_customers: number;
+  total_debt: string;
+};
 
 export interface Debt {
   id: number;

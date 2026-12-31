@@ -127,4 +127,37 @@
   html {
     @apply font-sans;
   }
+  button {
+    @apply cursor-pointer;
+  }
+  button:disabled {
+    @apply cursor-not-allowed;
+  }
+  main table {
+    @apply w-full border-separate border-spacing-0 text-left text-sm;
+  }
+  main div:has(> table) {
+    @apply overflow-x-auto rounded-xl border bg-card shadow-sm;
+  }
+  main thead th {
+    @apply border-b bg-muted/60 px-3 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground;
+  }
+  main tbody td {
+    @apply border-b px-3 py-3 align-middle;
+  }
+  main tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  main tbody tr:hover {
+    @apply bg-muted/40;
+  }
+  main [role="alert"] {
+    @apply rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm;
+  }
+  main [role="status"] {
+    @apply rounded-xl border bg-card px-4 py-5 text-sm text-muted-foreground;
+  }
+  main select:not([class*="rounded"]) {
+    @apply h-9 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50;
+  }
 }

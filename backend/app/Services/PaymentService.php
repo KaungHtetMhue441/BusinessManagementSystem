@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\PaymentDirection;
 use App\Enums\PaymentPurpose;
-use App\Enums\PurchasePaymentStatus;
 use App\Enums\PurchaseStatus;
 use App\Models\Payment;
 use App\Models\Purchase;
@@ -67,12 +66,12 @@ class PaymentService
 
             $paid = bcadd($purchase->paid_amount, $data['amount'], 2);
 
-            if ($purchase->status !== PurchaseStatus::Received || bccomp($paid, $purchase->total, 2) > 0) {
+            if ($purchase->status !== PurchaseStatus::Received || bccomp($paid, $purchase->netTotal(), 2) > 0) {
                 throw ValidationException::withMessages(['amount' => 'Only a received purchase can be paid, up to the amount still owed.']);
             }
 
             $payment = $this->record($actor, [...$data, 'direction' => PaymentDirection::Out, 'purpose' => PaymentPurpose::Purchase, 'purchase_id' => $purchase->id]);
-            $this->setPaid($purchase, $paid);
+            $purchase->settle($paid, $purchase->returned_total);
 
             return $payment;
         }, 3);
@@ -82,28 +81,17 @@ class PaymentService
     {
         return DB::transaction(function () use ($actor, $payment): Payment {
             $purchase = Purchase::lockForUpdate()->findOrFail($payment->purchase_id);
+            $payment = Payment::lockForUpdate()->findOrFail($payment->id);
 
             if ($payment->reversal()->exists()) {
                 throw ValidationException::withMessages(['payment' => 'This payment has already been reversed.']);
             }
 
             $reversal = $this->refund($actor, $payment);
-            $this->setPaid($purchase, bcsub($purchase->paid_amount, $payment->amount, 2));
+            $purchase->settle(bcsub($purchase->paid_amount, $payment->amount, 2), $purchase->returned_total);
             $this->access->audit($actor, $payment, 'payment.reversed', new: ['reversal' => $reversal->number]);
 
             return $reversal;
         }, 3);
-    }
-
-    private function setPaid(Purchase $purchase, string $paid): void
-    {
-        $purchase->update([
-            'paid_amount' => $paid,
-            'payment_status' => match (true) {
-                bccomp($paid, '0', 2) === 0 => PurchasePaymentStatus::Unpaid,
-                bccomp($paid, $purchase->total, 2) >= 0 => PurchasePaymentStatus::Paid,
-                default => PurchasePaymentStatus::Partial,
-            },
-        ]);
     }
 }

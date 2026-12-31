@@ -1,13 +1,13 @@
 import { Field } from "@/components/ui/field";
 import type { Customer } from "@/types/customer";
 
-export function CustomerFields({ customer }: { customer?: Customer }) {
+export function CustomerFields({ customer, t = (text) => text }: { customer?: Customer; t?: (text: string) => string }) {
   return (
-    <>
-      <Field label="Name" name="name" defaultValue={customer?.name} required />
-      <Field label="Phone" name="phone" type="tel" defaultValue={customer?.phone} placeholder="012-345 6789" required />
-      <Field label="Address" name="address" defaultValue={customer?.address ?? ""} />
-    </>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field label={t("Name")} name="name" defaultValue={customer?.name} required />
+      <Field label={t("Phone")} name="phone" type="tel" defaultValue={customer?.phone} placeholder="012-345 6789" required />
+      <Field label={t("Address")} name="address" defaultValue={customer?.address ?? ""} />
+    </div>
   );
 }
 

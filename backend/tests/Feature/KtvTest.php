@@ -190,6 +190,37 @@ class KtvTest extends TestCase
             ->assertJsonValidationErrorFor('status');
     }
 
+    public function test_voiding_a_companion_cannot_leave_a_discount_larger_than_the_bill(): void
+    {
+        $product = Product::factory()->create(['selling_price' => '10.00', 'type' => 'menu_item', 'track_stock' => false]);
+        $session = $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $this->room->id])->assertCreated()->json('data');
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/companions", ['companion_id' => $this->girl->id, 'hours' => '1'])->assertCreated();
+        $this->actingAs($this->admin)->putJson("/api/v1/orders/{$session['order_id']}", [
+            'business_area' => 'ktv',
+            'order_type' => 'ktv_session',
+            'discount' => '25.00',
+            'items' => [['product_id' => $product->id, 'unit_id' => $product->base_unit_id, 'quantity' => '1']],
+        ])->assertOk();
+
+        $entryId = KtvSession::find($session['id'])->companionEntries()->value('id');
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/companion-entries/{$entryId}/void")
+            ->assertJsonValidationErrorFor('discount');
+
+        $this->assertSame('40.00', KtvSession::find($session['id'])->order->fresh()->subtotal);
+        $this->assertSame('15.00', KtvSession::find($session['id'])->order->fresh()->total);
+    }
+
+    public function test_a_companion_cannot_be_voided_after_the_session_is_closed(): void
+    {
+        $session = $this->actingAs($this->cashier)->postJson('/api/v1/ktv/sessions', ['ktv_room_id' => $this->room->id])->assertCreated()->json('data');
+        $entry = $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/companions", ['companion_id' => $this->girl->id, 'hours' => '1'])->assertCreated()->json('data');
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/sessions/{$session['id']}/close")->assertOk();
+
+        $this->actingAs($this->cashier)->postJson("/api/v1/ktv/companion-entries/{$entry['id']}/void")
+            ->assertJsonValidationErrorFor('entry');
+        $this->assertNull(KtvSession::find($session['id'])->companionEntries()->first()->voided_at);
+    }
+
     public function test_switching_into_a_room_with_a_running_session_is_refused(): void
     {
         $other = KtvRoom::create(['name' => 'VIP-2', 'hourly_rate' => '80.00']);

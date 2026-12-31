@@ -69,6 +69,10 @@ class CheckoutService
             $customer = bccomp($due, '0', 2) > 0 ? $this->creditCustomer($order, $due) : null;
 
             foreach ($items->sortBy('product_id') as $item) {
+                if ($item->product && ! $item->product->is_active) {
+                    throw ValidationException::withMessages(['items' => "{$item->product->name} is no longer for sale."]);
+                }
+
                 if (! $item->product?->track_stock) {
                     continue;
                 }
@@ -96,6 +100,7 @@ class CheckoutService
                 'status' => OrderStatus::Completed,
                 'paid_amount' => $paid,
                 'credit_amount' => $due,
+                'completed_at' => now(),
                 'payment_status' => match (true) {
                     bccomp($due, '0', 2) === 0 => PaymentStatus::Paid,
                     bccomp($paid, '0', 2) === 0 => PaymentStatus::Credit,
@@ -144,7 +149,7 @@ class CheckoutService
                 $this->payments->refund($actor, $payment);
             }
 
-            $order->update(['status' => OrderStatus::Voided]);
+            $order->update(['status' => OrderStatus::Voided, 'voided_at' => now()]);
             $this->access->audit($actor, $order, 'order.voided', new: ['number' => $order->number, 'reason' => $reason]);
 
             return $order;

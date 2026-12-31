@@ -3,16 +3,19 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
+import { useLanguage } from "@/components/language-provider";
 
 interface ActionFormProps {
   submitLabel: string;
   successMessage?: string;
   resetOnSuccess?: boolean;
+  disabled?: boolean;
   onSubmit: (data: FormData) => Promise<unknown>;
   children: ReactNode;
 }
 
-export function ActionForm({ submitLabel, successMessage, resetOnSuccess, onSubmit, children }: ActionFormProps) {
+export function ActionForm({ submitLabel, successMessage, resetOnSuccess, disabled, onSubmit, children }: ActionFormProps) {
+  const { t } = useLanguage();
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [succeeded, setSucceeded] = useState(false);
@@ -25,7 +28,12 @@ export function ActionForm({ submitLabel, successMessage, resetOnSuccess, onSubm
     setSucceeded(false);
 
     try {
-      await onSubmit(new FormData(form));
+      const result = await onSubmit(new FormData(form));
+
+      if (result === false) {
+        return;
+      }
+
       setSucceeded(true);
 
       if (resetOnSuccess) {
@@ -55,11 +63,11 @@ export function ActionForm({ submitLabel, successMessage, resetOnSuccess, onSubm
       )}
       {succeeded && successMessage && (
         <p role="status" className="text-sm text-muted-foreground">
-          {successMessage}
+          {t(successMessage)}
         </p>
       )}
-      <Button type="submit" disabled={pending} className="self-start">
-        {pending ? "Saving…" : submitLabel}
+      <Button type="submit" disabled={pending || disabled} className="self-start">
+        {pending ? t("Saving…") : t(submitLabel)}
       </Button>
     </form>
   );

@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['number', 'supplier_id', 'status', 'payment_status', 'total', 'paid_amount', 'received_at', 'received_by', 'created_by'])]
+#[Fillable(['number', 'supplier_id', 'status', 'payment_status', 'total', 'paid_amount', 'returned_total', 'received_at', 'received_by', 'created_by'])]
 class Purchase extends Model
 {
     /**
@@ -22,8 +22,37 @@ class Purchase extends Model
             'payment_status' => PurchasePaymentStatus::class,
             'total' => 'decimal:2',
             'paid_amount' => 'decimal:2',
+            'returned_total' => 'decimal:2',
             'received_at' => 'datetime',
         ];
+    }
+
+    /**
+     * What the purchase is worth after returns.
+     */
+    public function netTotal(): string
+    {
+        return bcsub($this->total, $this->returned_total ?? '0', 2);
+    }
+
+    /**
+     * Stores the paid and returned amounts with the payment status they lead to.
+     */
+    public function settle(string $paid, string $returned): void
+    {
+        $this->returned_total = $returned;
+        $this->paid_amount = $paid;
+        $this->payment_status = match (true) {
+            bccomp($paid, $this->netTotal(), 2) >= 0 => PurchasePaymentStatus::Paid,
+            bccomp($paid, '0', 2) === 0 => PurchasePaymentStatus::Unpaid,
+            default => PurchasePaymentStatus::Partial,
+        };
+        $this->save();
+    }
+
+    public function returns(): HasMany
+    {
+        return $this->hasMany(PurchaseReturn::class);
     }
 
     public function supplier(): BelongsTo

@@ -1,14 +1,16 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useDeferredValue, useRef, useState } from "react";
+import { PackageSearch, Plus, ShoppingCart, Trash2 } from "lucide-react";
 import type { RestaurantTable } from "@/components/restaurant/table-board";
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
 import { ActionForm } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { api } from "@/lib/api";
-import { fromCents, money, multiplyCents, quantity, toCents } from "@/lib/format";
+import { addQuantity, fromCents, money, multiplyCents, quantity, toCents } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
 import type { ApiResource, Paginated } from "@/types/auth";
 import type { Customer } from "@/types/customer";
@@ -32,10 +34,11 @@ interface Props {
 
 export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) {
   const { can } = useAuth();
+  const { t } = useLanguage();
   const isKtv = order?.order_type === "ktv_session";
   const chargeLines = order?.items?.filter((item) => item.product_id === null && !item.voided) ?? [];
   const initialLines = (): Line[] =>
-    order?.items?.filter((item) => item.product_id !== null).map((item) => ({
+    order?.items?.filter((item) => item.product_id !== null && !item.voided).map((item) => ({
       product_id: item.product_id!,
       name: item.description,
       unit_id: item.unit_id!,
@@ -50,10 +53,11 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
   );
   const [discount, setDiscount] = useState(order?.discount ?? "0");
   const [search, setSearch] = useState("");
+  const [scanError, setScanError] = useState<string | null>(null);
   const [customerSearch, setCustomerSearch] = useState("");
   const idempotencyKey = useRef<string | null>(null);
   const thenPay = useRef(false);
-  const products = useResource<Paginated<Product>>(`/products?sellable=1&search=${encodeURIComponent(search)}`);
+  const products = useResource<Paginated<Product>>(`/products?sellable=1&search=${encodeURIComponent(useDeferredValue(search))}`);
   const tables = useResource<ApiResource<RestaurantTable[]>>(type === "dine_in" ? "/restaurant/tables" : null);
   const customers = useResource<Paginated<Customer>>(
     can("customers.view") && customerSearch ? `/customers?search=${encodeURIComponent(customerSearch)}` : null,
@@ -61,12 +65,13 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
   const lineTotal = (line: Line) => multiplyCents(toCents(line.units.find((unit) => unit.unit_id === line.unit_id)!.price), line.quantity);
   const charges = chargeLines.reduce((sum, line) => sum + toCents(line.line_total), 0n);
   const subtotal = lines.reduce((sum, line) => sum + lineTotal(line), charges);
+  const isRetail = !isKtv && type === "retail";
 
   function add(product: Product) {
     const existing = lines.find((line) => line.product_id === product.id && line.unit_id === product.base_unit_id);
 
     if (existing) {
-      setLine(existing, { quantity: String(Number(existing.quantity) + 1) });
+      setLine(existing, { quantity: addQuantity(existing.quantity, "1") });
       return;
     }
 
@@ -113,12 +118,13 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
   }
 
   return (
-    <div className="flex flex-col gap-6 lg:flex-row">
-      <section className="lg:w-80" aria-label="Products">
+    <div className={isRetail ? "grid gap-4 xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.6fr)]" : "flex flex-col gap-6 lg:flex-row"}>
+      <section className={`rounded-2xl border bg-card p-4 shadow-sm ${isRetail ? "xl:sticky xl:top-4 xl:self-start" : "lg:w-80"}`} aria-label={t("Products")}>
+        {isRetail && <div className="mb-3 flex items-center gap-2"><span className="grid size-9 place-items-center rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"><PackageSearch className="size-4" aria-hidden /></span><div><h2 className="text-sm font-semibold">{t("Product catalog")}</h2><p className="text-xs text-muted-foreground">{t("Tap an item to add it to the sale")}</p></div></div>}
         <Input
           type="search"
-          placeholder="Search products or scan barcode"
-          aria-label="Search products"
+          placeholder={t("Search products or scan barcode")}
+          aria-label={t("Search products")}
           autoFocus
           value={search}
           onChange={(event) => setSearch(event.target.value)}
@@ -128,29 +134,38 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
               return;
             }
             event.preventDefault();
-            const { data: exact } = await api<Paginated<Product>>(`/products?barcode=${encodeURIComponent(search.trim())}`);
-            const hit = exact[0] ?? (products.data?.data.length === 1 ? products.data.data[0] : null);
-            if (hit) {
-              add(hit);
-              setSearch("");
+            try {
+              setScanError(null);
+              const { data: exact } = await api<Paginated<Product>>(`/products?sellable=1&barcode=${encodeURIComponent(search.trim())}`);
+              const hit = exact[0] ?? (products.data?.data.length === 1 ? products.data.data[0] : null);
+              if (hit) {
+                add(hit);
+                setSearch("");
+              } else {
+                setScanError(t("No sellable product matches that barcode or search."));
+              }
+            } catch (caught) {
+              setScanError(caught instanceof Error ? caught.message : t("Could not look up that product."));
             }
           }}
         />
-        <ul className="mt-2 flex max-h-96 flex-col gap-1 overflow-y-auto">
+        <ul className={`mt-2 flex max-h-[min(65vh,38rem)] flex-col gap-2 overflow-y-auto ${isRetail ? "pr-1" : "gap-1"}`}>
           {products.data?.data.map((product) => (
             <li key={product.id}>
-              <button type="button" onClick={() => add(product)} className="flex w-full justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm hover:bg-muted">
-                <span>{product.name}</span>
-                <span className="whitespace-nowrap text-muted-foreground">{money(product.selling_price)}</span>
+              <button type="button" onClick={() => add(product)} className={`flex w-full items-center justify-between gap-3 rounded-xl border text-left transition hover:border-emerald-500/30 hover:bg-emerald-500/5 ${isRetail ? "min-h-14 px-3 py-2.5" : "rounded-md px-3 py-2 text-sm"}`}>
+                <span className="min-w-0"><span className="block truncate text-sm font-medium">{product.name}</span>{isRetail && <span className="mt-0.5 block text-xs text-muted-foreground">{product.sku} · {product.unit}</span>}</span>
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-sm font-semibold tabular-nums">{money(product.selling_price)}{isRetail && <Plus className="size-4 text-emerald-700 dark:text-emerald-300" aria-hidden />}</span>
               </button>
             </li>
           ))}
         </ul>
+        {scanError && <p role="alert">{scanError}</p>}
         {products.error && <p role="alert">{products.error.message}</p>}
-        {products.data?.data.length === 0 && <p className="mt-2 text-sm text-muted-foreground">No products to sell.</p>}
+        {products.data?.data.length === 0 && <p className="mt-2 text-sm text-muted-foreground">{t("No products to sell.")}</p>}
       </section>
-      <section className="min-w-0 flex-1">
+      <section className="min-w-0 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
         <ActionForm submitLabel="Save order" onSubmit={save}>
+          {isRetail && <div className="mb-1 flex flex-wrap items-center gap-3 border-b pb-3"><span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary"><ShoppingCart className="size-4" aria-hidden /></span><div className="mr-auto"><h2 className="font-semibold">{t("Current sale")}</h2><p className="text-xs text-muted-foreground">{lines.length} {t("items in basket")}</p></div>{lines.length > 0 && <Button type="button" variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => setLines([])}><Trash2 className="size-3.5" aria-hidden />{t("Clear basket")}</Button>}</div>}
           <div className="flex flex-wrap gap-3">
             {!isKtv && (
               <SelectField label="Order type" value={type} onChange={(event) => setType(event.target.value as Order["order_type"])}>
@@ -163,7 +178,7 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
               <SelectField label="Table" required value={tableId ?? ""} onChange={(event) => setTableId(Number(event.target.value) || null)}>
                 <option value="">Choose a table</option>
                 {tables.data?.data
-                  .filter((table) => table.is_active && (!table.open_order || table.id === order?.restaurant_table_id))
+                  .filter((table) => table.is_active)
                   .map((table) => (
                     <option key={table.id} value={table.id}>
                       {table.label}
@@ -175,17 +190,17 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
           </div>
           {can("customers.view") && (
             <div className="text-sm">
-              <p className="font-medium">Customer (needed for credit)</p>
+              <p className="font-medium">{t("Customer (needed for credit)")}</p>
               {customer ? (
                 <p className="flex items-center gap-2">
                   {customer.name}
                   <Button type="button" variant="outline" onClick={() => setCustomer(null)}>
-                    Remove
+                    {t("Remove")}
                   </Button>
                 </p>
               ) : (
                 <>
-                  <Input type="search" placeholder="Search name or phone (optional)" aria-label="Search customer" value={customerSearch} onChange={(event) => setCustomerSearch(event.target.value)} />
+                  <Input type="search" placeholder={t("Search name or phone (optional)")} aria-label={t("Search customer")} value={customerSearch} onChange={(event) => setCustomerSearch(event.target.value)} />
                   {customerSearch &&
                     customers.data?.data.slice(0, 5).map((found) => (
                       <button
@@ -197,14 +212,14 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
                           setCustomerSearch("");
                         }}
                       >
-                        {found.name} · {found.phone} · owes {money(found.debt_balance)}
+                        {found.name} · {found.phone} · {t("owes")} {money(found.debt_balance)}
                       </button>
                     ))}
                 </>
               )}
             </div>
           )}
-          <ul className="border-y">
+          <ul className={`border-y ${isRetail ? "mt-2" : ""}`}>
             {chargeLines.map((line, index) => (
               <li key={`charge-${index}`} className="flex justify-between gap-2 border-b py-2 text-sm text-muted-foreground">
                 <span>{line.description}</span>
@@ -212,11 +227,11 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
               </li>
             ))}
             {lines.map((line) => (
-              <li key={`${line.product_id}-${line.unit_id}`} className="flex flex-wrap items-center gap-2 border-b py-2 text-sm last:border-0">
+              <li key={`${line.product_id}-${line.unit_id}`} className={`flex flex-wrap items-center gap-2 border-b text-sm last:border-0 ${isRetail ? "py-3" : "py-2"}`}>
                 <span className="min-w-32 flex-1 font-medium">{line.name}</span>
-                <Input aria-label={`Quantity of ${line.name}`} inputMode="decimal" required value={line.quantity} onChange={(event) => setLine(line, { quantity: event.target.value })} className="w-20" />
+                  <Input aria-label={t(`Quantity of ${line.name}`)} inputMode="decimal" required value={line.quantity} onChange={(event) => setLine(line, { quantity: event.target.value })} className="w-20" />
                 <select
-                  aria-label={`Unit of ${line.name}`}
+                  aria-label={t(`Unit of ${line.name}`)}
                   value={line.unit_id}
                   onChange={(event) => setLine(line, { unit_id: Number(event.target.value) })}
                   className="h-9 rounded-md border bg-background px-1"
@@ -229,35 +244,35 @@ export function OrderEditor({ order, presetType, presetTable, onSaved }: Props) 
                 </select>
                 <span className="w-24 text-right">{money(fromCents(lineTotal(line)))}</span>
                 <Button type="button" variant="outline" onClick={() => setLines(lines.filter((other) => other !== line))}>
-                  Remove
+                  {t("Remove")}
                 </Button>
               </li>
             ))}
-            {lines.length === 0 && <li className="py-4 text-sm text-muted-foreground">Choose products to add them.</li>}
+            {lines.length === 0 && <li className="py-4 text-sm text-muted-foreground">{t("Choose products to add them.")}</li>}
           </ul>
           {can("orders.discount") && (
             <label className="flex items-center justify-end gap-2 text-sm font-medium">
-              Discount (RM)
+              {t("Discount (RM)")}
               <Input inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} className="w-28" />
             </label>
           )}
-          <dl className="ml-auto w-56 text-sm">
+          <dl className={`ml-auto text-sm ${isRetail ? "w-full max-w-sm rounded-xl bg-muted/50 p-4" : "w-56"}`}>
             <div className="flex justify-between">
-              <dt>Subtotal</dt>
+              <dt>{t("Subtotal")}</dt>
               <dd>{money(fromCents(subtotal))}</dd>
             </div>
             <div className="flex justify-between">
-              <dt>Tax</dt>
+              <dt>{t("Tax")}</dt>
               <dd>{money("0.00")}</dd>
             </div>
-            <div className="flex justify-between text-base font-semibold">
-              <dt>Total</dt>
+            <div className={`flex justify-between font-semibold ${isRetail ? "mt-2 border-t pt-3 text-lg" : "text-base"}`}>
+              <dt>{t("Total")}</dt>
               <dd>{money(fromCents(subtotal - toCents(discount)))}</dd>
             </div>
           </dl>
           {can("payments.create") && !order?.ktv_session_open && (
             <Button type="submit" variant="outline" className="self-end" disabled={lines.length === 0} onClick={() => (thenPay.current = true)}>
-              Save and take payment
+              {t("Save and take payment")}
             </Button>
           )}
         </ActionForm>

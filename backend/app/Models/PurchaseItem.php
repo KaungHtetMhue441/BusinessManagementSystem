@@ -38,6 +38,11 @@ class PurchaseItem extends Model
         return $this->belongsTo(Unit::class);
     }
 
+    public function returnItems(): HasMany
+    {
+        return $this->hasMany(PurchaseReturnItem::class);
+    }
+
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class);

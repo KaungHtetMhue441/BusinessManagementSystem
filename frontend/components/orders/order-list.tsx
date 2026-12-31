@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
 import { Forbidden } from "@/components/forbidden";
 import { Button } from "@/components/ui/button";
 import { Pager } from "@/components/ui/pager";
@@ -25,10 +26,12 @@ interface Approval {
 
 export function OrderList() {
   const { can } = useAuth();
+  const { t } = useLanguage();
   const allowed = can("orders.view");
   const [filter, setFilter] = useState({ status: "", page: 1 });
   const orders = useResource<Paginated<Order>>(allowed ? `/orders?page=${filter.page}&status=${filter.status}` : null);
   const approvals = useResource<ApiResource<Approval[]>>(allowed && can("customers.approve_credit") ? "/credit-approvals" : null);
+  const [decideError, setDecideError] = useState<string | null>(null);
 
   if (!allowed || orders.error?.status === 403) {
     return <Forbidden />;
@@ -36,38 +39,48 @@ export function OrderList() {
 
   async function decide(id: number, approve: boolean) {
     // A request already decided elsewhere simply disappears on reload.
-    await api(`/credit-approvals/${id}/decide`, { method: "POST", body: { approve } }).catch(() => undefined);
+    try {
+      setDecideError(null);
+      await api(`/credit-approvals/${id}/decide`, { method: "POST", body: { approve } });
+    } catch (caught) {
+      setDecideError(caught instanceof Error ? caught.message : "Could not decide that request.");
+    }
     approvals.reload();
   }
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="mr-auto text-xl font-semibold">Orders</h1>
+        <h1 className="mr-auto text-2xl font-semibold tracking-tight">{t("Orders")}</h1>
         <select
           aria-label="Filter by status"
           value={filter.status}
           onChange={(event) => setFilter({ status: event.target.value, page: 1 })}
           className="h-9 rounded-md border bg-background px-2 text-sm"
         >
-          <option value="">All orders</option>
-          <option value="open">Open</option>
-          <option value="completed">Completed</option>
-          <option value="voided">Voided</option>
-          <option value="cancelled">Cancelled</option>
+          <option value="">{t("All orders")}</option>
+          <option value="open">{t("Open")}</option>
+          <option value="completed">{t("Completed")}</option>
+          <option value="voided">{t("Voided")}</option>
+          <option value="cancelled">{t("Cancelled")}</option>
         </select>
         <Button variant="outline" onClick={() => [orders, approvals].forEach((resource) => resource.reload())}>
-          Refresh
+          {t("Refresh")}
         </Button>
         {can("orders.create") && (
           <Link href="/dashboard/orders/new" className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground">
-            New order
+            {t("New order")}
           </Link>
         )}
       </div>
+      {decideError && (
+        <p role="alert" className="mb-3 text-sm text-destructive">
+          {decideError}
+        </p>
+      )}
       {approvals.data && approvals.data.data.length > 0 && (
-        <section className="mb-4 rounded-xl border border-destructive/50 p-3">
-          <h2 className="mb-2 font-semibold">Credit waiting for approval</h2>
+        <section className="mb-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 shadow-sm sm:p-5">
+          <h2 className="mb-2 font-semibold tracking-tight">{t("Credit waiting for approval")}</h2>
           <ul className="text-sm">
             {approvals.data.data.map((approval) => (
               <li key={approval.id} className="flex flex-wrap items-center gap-2 border-t py-2">
@@ -78,9 +91,9 @@ export function OrderList() {
                   · {approval.customer} wants {money(approval.amount)} · owes {money(approval.debt_balance)} of {money(approval.credit_limit)} limit ·{" "}
                   {approval.requested_by}
                 </span>
-                <Button onClick={() => void decide(approval.id, true)}>Approve</Button>
+                <Button onClick={() => void decide(approval.id, true)}>{t("Approve")}</Button>
                 <Button variant="outline" onClick={() => void decide(approval.id, false)}>
-                  Reject
+                  {t("Reject")}
                 </Button>
               </li>
             ))}
@@ -89,20 +102,20 @@ export function OrderList() {
       )}
       {orders.error && <p role="alert">{orders.error.message}</p>}
       {!orders.data ? (
-        !orders.error && <p role="status">Loading orders…</p>
+        !orders.error && <p role="status">{t("Loading orders…")}</p>
       ) : (
         <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm whitespace-nowrap">
-              <thead>
+              <thead className="bg-muted/80 text-xs uppercase tracking-wide text-muted-foreground">
                 <tr className="border-b">
-                  <th className="py-2 pr-4">Number</th>
-                  <th className="pr-4">Date</th>
-                  <th className="pr-4">Type</th>
-                  <th className="pr-4">Customer</th>
-                  <th className="pr-4 text-right">Total</th>
-                  <th className="pr-4">Status</th>
-                  <th>Payment</th>
+                  <th>{t("Number")}</th>
+                  <th>{t("Date")}</th>
+                  <th>{t("Type")}</th>
+                  <th>{t("Customer")}</th>
+                  <th className="text-right">{t("Total")}</th>
+                  <th>{t("Status")}</th>
+                  <th>{t("Payment")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -115,19 +128,19 @@ export function OrderList() {
                     </td>
                     <td className="pr-4">{dateTime(order.created_at)}</td>
                     <td className="pr-4 capitalize">
-                      {order.order_type.replace("_", " ")}
+                      {t(order.order_type.replace("_", " "))}
                       {order.table_label && ` · ${order.table_label}`}
                     </td>
                     <td className="pr-4">{order.customer ?? "—"}</td>
                     <td className="pr-4 text-right">{money(order.total)}</td>
-                    <td className="pr-4 capitalize">{order.status}</td>
-                    <td className="capitalize">{order.payment_status}</td>
+                    <td className="pr-4 capitalize">{t(order.status)}</td>
+                    <td className="capitalize">{t(order.payment_status)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {orders.data.data.length === 0 && <p className="py-4 text-muted-foreground">No orders yet.</p>}
+          {orders.data.data.length === 0 && <p className="py-4 text-muted-foreground">{t("No orders yet.")}</p>}
           <Pager meta={orders.data.meta} onPage={(page) => setFilter({ ...filter, page })} />
         </>
       )}

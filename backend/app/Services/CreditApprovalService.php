@@ -51,6 +51,10 @@ class CreditApprovalService
                 throw ValidationException::withMessages(['approval' => 'This request has already been closed.']);
             }
 
+            if ($approval->requested_by === $actor->id) {
+                throw ValidationException::withMessages(['approval' => 'You cannot decide your own credit request.']);
+            }
+
             $approval->update([
                 'status' => $approve ? CreditApprovalStatus::Approved : CreditApprovalStatus::Rejected,
                 'decided_by' => $actor->id,

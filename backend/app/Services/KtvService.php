@@ -189,7 +189,13 @@ class KtvService
                 return;
             }
 
-            $order = $entry->session->order()->lockForUpdate()->first();
+            $session = $entry->session()->lockForUpdate()->first();
+
+            if ($session->status !== KtvSessionStatus::Open) {
+                throw ValidationException::withMessages(['entry' => 'Close-and-bill has already been done. Void the companion before closing the session.']);
+            }
+
+            $order = $session->order()->lockForUpdate()->first();
 
             if ($order->status !== OrderStatus::Open) {
                 throw ValidationException::withMessages(['entry' => 'The order is already closed.']);
@@ -247,7 +253,13 @@ class KtvService
      */
     public function retotal(Order $order): void
     {
-        $subtotal = (string) $order->items()->whereNull('voided_at')->sum('line_total');
-        $order->update(['subtotal' => bcadd($subtotal, '0', 2), 'total' => bcsub($subtotal, $order->discount, 2)]);
+        $subtotal = Decimal::sum($order->items()->whereNull('voided_at')->pluck('line_total'));
+        $discount = (string) $order->discount;
+
+        if (bccomp($discount, $subtotal, 2) > 0) {
+            throw ValidationException::withMessages(['discount' => 'The discount is more than the subtotal. Reduce the discount first.']);
+        }
+
+        $order->update(['subtotal' => $subtotal, 'total' => bcsub($subtotal, $discount, 2)]);
     }
 }

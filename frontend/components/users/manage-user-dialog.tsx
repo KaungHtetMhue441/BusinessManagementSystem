@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
 import { ActionForm } from "@/components/ui/action-form";
 import { Field, NewPasswordFields } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
@@ -17,6 +18,7 @@ interface Props {
 
 export function ManageUserDialog({ user, roles, onChanged, onClose }: Props) {
   const { can } = useAuth();
+  const { t } = useLanguage();
 
   async function save(path: string, method: "PUT" | "PATCH", body: unknown) {
     await api(`/users/${user.id}${path}`, { method, body });
@@ -53,11 +55,11 @@ export function ManageUserDialog({ user, roles, onChanged, onClose }: Props) {
               onSubmit={(data) => save("/status", "PATCH", { status: data.get("status") })}
             >
               <label className="flex flex-col gap-1 text-sm font-medium">
-                Status
+                  {t("Status")}
                 <select name="status" defaultValue={user.status} className="h-9 rounded-md border bg-background px-2">
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                  <option value="suspended">Suspended</option>
+                  <option value="active">{t("Active")}</option>
+                  <option value="inactive">{t("Inactive")}</option>
+                  <option value="suspended">{t("Suspended")}</option>
                 </select>
               </label>
             </ActionForm>

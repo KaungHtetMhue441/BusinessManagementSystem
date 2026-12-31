@@ -49,8 +49,8 @@ class OrderService
 
             if ($order) {
                 // Charge lines (room time, companions) are kept and still count.
-                $subtotal = bcadd($subtotal, (string) $order->items()
-                    ->whereNull('voided_at')->where('line_type', '!=', LineType::Product)->sum('line_total'), 2);
+                $subtotal = bcadd($subtotal, Decimal::sum($order->items()
+                    ->whereNull('voided_at')->where('line_type', '!=', LineType::Product)->pluck('line_total')), 2);
             }
 
             $discount = bcadd((string) ($data['discount'] ?? '0'), '0', 2);
@@ -64,17 +64,15 @@ class OrderService
             }
 
             $table = null;
+            $tableId = ($data['order_type'] ?? null) === 'dine_in' ? ($data['restaurant_table_id'] ?? null) : null;
 
-            if ($tableId = ($data['restaurant_table_id'] ?? null)) {
+            if ($tableId) {
                 $table = RestaurantTable::lockForUpdate()->findOrFail($tableId);
 
                 if (! $table->is_active) {
                     throw ValidationException::withMessages(['restaurant_table_id' => "Table {$table->label} is no longer in use."]);
                 }
 
-                if (Order::whereKeyNot($order?->id ?? 0)->where('open_table_id', $table->id)->exists()) {
-                    throw ValidationException::withMessages(['restaurant_table_id' => "Table {$table->label} already has an open order."]);
-                }
             }
 
             $attributes = [

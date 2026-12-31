@@ -30,8 +30,8 @@ export interface DebtAging {
 }
 
 export interface StockValuation {
-  lines: { product: string | null; sku: string | null; type: string | null; quantity: string; average_cost: string; total_value: string }[];
-  total_value: string | number;
+  lines: { product: string | null; sku: string | null; type: string | null; quantity: string; average_cost?: string; total_value?: string }[];
+  total_value?: string | number;
 }
 
 export interface StockMovements {
@@ -39,13 +39,13 @@ export interface StockMovements {
   to: string;
   in: string | number;
   out: string | number;
-  lines: { at: string; product: string | null; sku: string | null; type: string; quantity: string; unit_cost: string; total_cost: string; quantity_after: string; by: string | null }[];
+  lines: { at: string; product: string | null; sku: string | null; type: string; quantity: string; unit_cost?: string; total_cost?: string; quantity_after: string; by: string | null }[];
 }
 
 export interface PurchasesReport {
   from: string;
   to: string;
-  lines: { supplier: string; documents: number; total: string | number; paid: string | number; owed: string | number }[];
+  lines: { supplier: string; documents: number; total: string | number; returned: string | number; paid: string | number; owed: string | number }[];
   total: string | number;
   owed: string | number;
 }

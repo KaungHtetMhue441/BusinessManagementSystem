@@ -12,6 +12,7 @@ use App\Models\KtvRoom;
 use App\Models\KtvSession;
 use App\Models\KtvSessionRoom;
 use App\Services\KtvService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -25,8 +26,10 @@ class KtvController extends Controller
 
     public function rooms(): JsonResponse
     {
-        return response()->json(['data' => KtvRoom::orderBy('name')->get()->map(function (KtvRoom $room) {
-            $open = $room->sessionRooms()->whereNull('ended_at')->with('session.order:id,number')->first();
+        $rooms = KtvRoom::query()->orderBy('name')->with(['sessionRooms' => fn ($query) => $query->whereNull('ended_at')->with('session.order:id,number')])->get();
+
+        return response()->json(['data' => $rooms->map(function (KtvRoom $room) {
+            $open = $room->sessionRooms->first();
 
             return [
                 ...$room->only(['id', 'name', 'hourly_rate', 'status']),
@@ -64,6 +67,33 @@ class KtvController extends Controller
     public function companions(): JsonResponse
     {
         return response()->json(['data' => Companion::orderBy('name')->get(['id', 'name', 'phone', 'hourly_rate', 'status'])]);
+    }
+
+    public function sessions(Request $request): JsonResponse
+    {
+        $data = $request->validate(['date' => ['sometimes', 'date_format:Y-m-d']]);
+        $date = $data['date'] ?? now('Asia/Kuala_Lumpur')->toDateString();
+        $start = CarbonImmutable::createFromFormat('!Y-m-d', $date, 'Asia/Kuala_Lumpur')->utc();
+        $end = $start->addDay();
+
+        $sessions = KtvSession::query()
+            ->where('started_at', '>=', $start)
+            ->where('started_at', '<', $end)
+            ->with(['order:id,number,total', 'rooms.room:id,name', 'companionEntries'])
+            ->orderByDesc('started_at')
+            ->get();
+
+        return response()->json(['data' => $sessions->map(fn (KtvSession $session) => [
+            'id' => $session->id,
+            'order_id' => $session->order_id,
+            'order_number' => $session->order?->number,
+            'status' => $session->status->value,
+            'started_at' => $session->started_at,
+            'ended_at' => $session->ended_at,
+            'order_total' => $session->order?->total ?? '0.00',
+            'rooms' => $session->rooms->pluck('room.name')->filter()->unique()->values(),
+            'companion_count' => $session->companionEntries->whereNull('voided_at')->count(),
+        ])]);
     }
 
     public function storeCompanion(Request $request): JsonResponse

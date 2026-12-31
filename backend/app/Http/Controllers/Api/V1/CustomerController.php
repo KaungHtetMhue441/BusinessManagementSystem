@@ -20,14 +20,31 @@ class CustomerController extends Controller
     public function index(Request $request): AnonymousResourceCollection
     {
         $search = $request->string('search')->trim()->limit(100, '')->toString();
-
-        return CustomerResource::collection(Customer::query()
+        $status = $request->string('status')->toString();
+        $debt = $request->string('debt')->toString();
+        $sort = $request->string('sort')->toString();
+        $customers = Customer::query()
             ->when($search !== '', fn (Builder $query) => $query->whereAny(['name', 'phone', 'code'], 'like', '%'.addcslashes($search, '%_\\').'%'))
-            ->when($request->boolean('owing'), fn (Builder $query) => $query->where('debt_balance', '>', 0))
-            ->orderBy('name')
+            ->when(in_array($status, ['active', 'blocked'], true), fn (Builder $query) => $query->where('status', $status))
+            ->when($debt === 'owing' || $request->boolean('owing'), fn (Builder $query) => $query->where('debt_balance', '>', 0))
+            ->when($debt === 'clear', fn (Builder $query) => $query->where('debt_balance', '<=', 0));
+
+        if ($sort === 'debt_desc') {
+            $customers->orderByDesc('debt_balance')->orderBy('name');
+        } elseif ($sort === 'debt_asc') {
+            $customers->orderBy('debt_balance')->orderBy('name');
+        } else {
+            $customers->orderBy('name');
+        }
+
+        return CustomerResource::collection($customers
             ->paginate(25)
             ->withQueryString())
-            ->additional(['total_debt' => bcadd((string) Customer::sum('debt_balance'), '0', 2)]);
+            ->additional([
+                'total_customers' => Customer::count(),
+                'owing_customers' => Customer::where('debt_balance', '>', 0)->count(),
+                'total_debt' => bcadd((string) Customer::sum('debt_balance'), '0', 2),
+            ]);
     }
 
     public function show(Customer $customer): CustomerResource

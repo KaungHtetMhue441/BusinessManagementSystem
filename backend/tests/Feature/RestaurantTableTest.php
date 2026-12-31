@@ -72,6 +72,21 @@ class RestaurantTableTest extends TestCase
             ->assertJsonValidationErrorFor('restaurant_table_id');
     }
 
+    public function test_takeaway_does_not_occupy_a_restaurant_table(): void
+    {
+        $this->actingAs($this->cashier)->postJson('/api/v1/orders', [
+            'business_area' => 'restaurant',
+            'order_type' => 'takeaway',
+            'restaurant_table_id' => $this->table->id,
+            'items' => [['product_id' => $this->dish->id, 'unit_id' => $this->dish->base_unit_id, 'quantity' => '1']],
+            'idempotency_key' => (string) Str::uuid(),
+        ])->assertCreated()->assertJsonPath('data.restaurant_table_id', null);
+
+        $this->actingAs($this->cashier)
+            ->postJson('/api/v1/orders', $this->payload($this->table->id))
+            ->assertCreated();
+    }
+
     public function test_the_table_is_free_again_after_checkout(): void
     {
         $order = $this->actingAs($this->cashier)

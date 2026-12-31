@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
 import { Forbidden } from "@/components/forbidden";
 import { CheckoutDialog } from "@/components/orders/checkout-dialog";
 import { OrderEditor } from "@/components/orders/order-editor";
@@ -19,21 +20,25 @@ let payOnOpen: string | null = null;
 
 export function OrderScreen({ id }: { id: string }) {
   const { can } = useAuth();
+  const { t } = useLanguage();
   const router = useRouter();
   const creating = id === "new";
   const params = useSearchParams();
   const allowed = can(creating ? "orders.create" : "orders.view");
   const { data, error, reload } = useResource<ApiResource<Order>>(allowed && !creating ? `/orders/${encodeURIComponent(id)}` : null);
-  const [paying, setPaying] = useState(() => payOnOpen === id);
+  const [manualPaying, setManualPaying] = useState(false);
   const [version, setVersion] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Navigating here after "Save and take payment" opens the dialog for that order's page.
+  const paying = manualPaying || payOnOpen === id;
   const order = data?.data;
 
   if (!allowed || error?.status === 403) {
     return <Forbidden />;
   }
 
-  if (!creating && !order) {
+  // Loaded data stays around while the next order loads; never show one order on another's page.
+  if (!creating && (!order || order.id !== Number(id))) {
     return error ? <p role="alert">{error.status === 404 ? "Order not found." : error.message}</p> : <p role="status">Loading order…</p>;
   }
 
@@ -52,17 +57,17 @@ export function OrderScreen({ id }: { id: string }) {
   return (
     <>
       <Link href="/dashboard/orders" className="text-sm underline print:hidden">
-        ← Orders
+        ← {t("Orders")}
       </Link>
       <div className="mt-2 mb-4 flex flex-wrap items-center gap-3 print:hidden">
-        <h1 className="mr-auto text-xl font-semibold">{order ? `${order.number} · ${order.status}` : "New order"}</h1>
-        {order?.status === "open" && !order.ktv_session_open && can("payments.create") && can("orders.update") && <Button onClick={() => setPaying(true)}>Take payment</Button>}
+        <h1 className="mr-auto text-2xl font-semibold tracking-tight">{order ? `${order.number} · ${t(order.status)}` : t("New order")}</h1>
+        {order?.status === "open" && !order.ktv_session_open && can("payments.create") && can("orders.update") && <Button onClick={() => setManualPaying(true)}>{t("Take payment")}</Button>}
         {order?.status === "open" && can("orders.cancel") && (
           <Button variant="outline" onClick={() => window.confirm("Cancel this order?") && void act(`/orders/${order.id}/cancel`)}>
-            Cancel order
+            {t("Cancel order")}
           </Button>
         )}
-        {order?.status === "completed" && <Button onClick={() => window.print()}>Print receipt</Button>}
+        {order?.status === "completed" && <Button onClick={() => window.print()}>{t("Print receipt")}</Button>}
         {order?.status === "completed" && can("orders.void") && (
           <Button
             variant="destructive"
@@ -73,12 +78,12 @@ export function OrderScreen({ id }: { id: string }) {
               }
             }}
           >
-            Void
+            {t("Void")}
           </Button>
         )}
       </div>
       {order?.status === "open" && order.ktv_session_open && (
-        <p className="mb-3 text-sm text-muted-foreground print:hidden">Close the KTV session (Close &amp; bill) before taking payment.</p>
+        <p className="mb-3 text-sm text-muted-foreground print:hidden">{t("Close the KTV session (Close & bill) before taking payment.")}</p>
       )}
       {actionError && (
         <p role="alert" className="mb-3 text-sm text-destructive">
@@ -99,7 +104,7 @@ export function OrderScreen({ id }: { id: string }) {
             }
             reload();
             setVersion((current) => current + 1);
-            setPaying(thenPay);
+            setManualPaying(thenPay);
           }}
         />
       ) : (
@@ -107,7 +112,7 @@ export function OrderScreen({ id }: { id: string }) {
       )}
       {paying && order && <CheckoutDialog order={order} onChanged={reload} onClose={() => {
             payOnOpen = null;
-            setPaying(false);
+            setManualPaying(false);
           }} />}
     </>
   );

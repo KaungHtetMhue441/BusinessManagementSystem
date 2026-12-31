@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['number', 'business_area', 'order_type', 'customer_id', 'table_label', 'restaurant_table_id', 'status', 'payment_status', 'subtotal', 'discount', 'surcharge', 'tax', 'total', 'paid_amount', 'credit_amount', 'idempotency_key', 'created_by'])]
+#[Fillable(['number', 'business_area', 'order_type', 'customer_id', 'table_label', 'restaurant_table_id', 'status', 'payment_status', 'subtotal', 'discount', 'surcharge', 'tax', 'total', 'paid_amount', 'credit_amount', 'idempotency_key', 'created_by', 'completed_at', 'voided_at'])]
 class Order extends Model
 {
     /** @use HasFactory<OrderFactory> */
@@ -37,6 +37,8 @@ class Order extends Model
             'total' => 'decimal:2',
             'paid_amount' => 'decimal:2',
             'credit_amount' => 'decimal:2',
+            'completed_at' => 'datetime',
+            'voided_at' => 'datetime',
         ];
     }
 

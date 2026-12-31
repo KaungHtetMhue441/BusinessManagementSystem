@@ -10,3 +10,4 @@
 - npm installs: only versions at least 7 days old (`npm install --before=<date>`).
 - No DTOs. Money is DECIMAL, never float. No destructive database operations without approval.
 - Currency: Malaysian ringgit (MYR, shown as `RM`), single currency, 2 decimals.
+- This machine: PHP 8.4 is the winget package (open a new terminal for PATH); Composer is `php ~/bin/composer.phar`, not `composer.bat`.

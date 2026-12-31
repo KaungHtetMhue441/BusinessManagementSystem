@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { useLanguage } from "@/components/language-provider";
 import { AmountField } from "@/components/customers/customer-fields";
 import { ActionForm } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,7 @@ interface Price {
 
 export function ProductDialog({ product, categories, units, onSaved, onClose }: Props) {
   const { can } = useAuth();
+  const { t } = useLanguage();
   const [packs, setPacks] = useState(
     () => product?.units.map((pack, key) => ({ key, unit_id: String(pack.unit_id), factor: pack.factor, price: pack.selling_price ?? "" })) ?? [],
   );
@@ -45,7 +47,7 @@ export function ProductDialog({ product, categories, units, onSaved, onClose }: 
   }
 
   async function archive() {
-    if (product && window.confirm(`Archive ${product.name}?`)) {
+    if (product && window.confirm(t(`Archive ${product.name}?`))) {
       await api(`/products/${product.id}`, { method: "DELETE" });
       onSaved();
       onClose();
@@ -76,8 +78,9 @@ export function ProductDialog({ product, categories, units, onSaved, onClose }: 
             onClose();
           }}
         >
+          <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
           <Field label="Name" name="name" defaultValue={product?.name} required />
-          <Field label="SKU (your item code)" name="sku" defaultValue={product?.sku} required />
+          <Field label={t("SKU (your item code)")} name="sku" defaultValue={product?.sku} required />
           <Field label="Barcode (optional)" name="barcode" defaultValue={product?.barcode ?? ""} />
           <SelectField label="Type" name="type" defaultValue={product?.type ?? "goods"}>
             <option value="goods">Goods (stock is deducted when sold)</option>
@@ -101,14 +104,15 @@ export function ProductDialog({ product, categories, units, onSaved, onClose }: 
           {can("products.manage_prices") ? (
             <AmountField label="Selling price per base unit" name="selling_price" defaultValue={product?.selling_price ?? "0.00"} />
           ) : (
-            <p className="text-sm text-muted-foreground">Selling price: {money(product?.selling_price ?? "0.00")}</p>
+            <p className="text-sm text-muted-foreground">{t("Selling price")}: {money(product?.selling_price ?? "0.00")}</p>
           )}
+          </div>
           <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">Pack units (optional), e.g. 1 case = 24</legend>
+            <legend className="mb-1 text-sm font-medium">{t("Pack units (optional), e.g. 1 case = 24")}</legend>
             {packs.map((pack) => (
               <div key={pack.key} className="flex gap-2">
                 <select
-                  aria-label="Pack unit"
+                  aria-label={t("Pack unit")}
                   value={pack.unit_id}
                   onChange={(event) => setPack(pack.key, "unit_id", event.target.value)}
                   className="h-9 rounded-md border bg-background px-1 text-sm"
@@ -119,10 +123,10 @@ export function ProductDialog({ product, categories, units, onSaved, onClose }: 
                     </option>
                   ))}
                 </select>
-                <Input aria-label="Base units in one pack" placeholder="Qty" inputMode="decimal" value={pack.factor} required onChange={(event) => setPack(pack.key, "factor", event.target.value)} />
-                <Input aria-label="Pack selling price" placeholder="Price RM" inputMode="decimal" value={pack.price} disabled={!can("products.manage_prices")} onChange={(event) => setPack(pack.key, "price", event.target.value)} />
+                <Input aria-label={t("Base units in one pack")} placeholder={t("Qty")} inputMode="decimal" value={pack.factor} required onChange={(event) => setPack(pack.key, "factor", event.target.value)} />
+                <Input aria-label={t("Pack selling price")} placeholder={t("Price RM")} inputMode="decimal" value={pack.price} disabled={!can("products.manage_prices")} onChange={(event) => setPack(pack.key, "price", event.target.value)} />
                 <Button type="button" variant="outline" onClick={() => setPacks(packs.filter((other) => other.key !== pack.key))}>
-                  Remove
+                  {t("Remove")}
                 </Button>
               </div>
             ))}
@@ -132,17 +136,17 @@ export function ProductDialog({ product, categories, units, onSaved, onClose }: 
               className="self-start"
               onClick={() => setPacks([...packs, { key: Math.max(0, ...packs.map((pack) => pack.key + 1)), unit_id: String(units.at(-1)?.id), factor: "", price: "" }])}
             >
-              Add pack unit
+              {t("Add pack unit")}
             </Button>
           </fieldset>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="is_active" defaultChecked={product?.is_active ?? true} /> Active
+            <input type="checkbox" name="is_active" defaultChecked={product?.is_active ?? true} /> {t("Active")}
           </label>
         </ActionForm>
       )}
       {history.data && history.data.data.length > 0 && (
         <section className="mt-6">
-          <h3 className="mb-1 text-sm font-semibold">Price history</h3>
+          <h3 className="mb-1 text-sm font-semibold">{t("Price history")}</h3>
           <ul className="text-sm">
             {history.data.data.map((entry) => (
               <li key={entry.id} className="border-b py-1">
@@ -154,7 +158,7 @@ export function ProductDialog({ product, categories, units, onSaved, onClose }: 
       )}
       {product && can("products.delete") && (
         <ActionForm submitLabel="Archive product" onSubmit={archive}>
-          <p className="mt-6 text-sm text-muted-foreground">Only products with no stock can be archived.</p>
+          <p className="mt-6 text-sm text-muted-foreground">{t("Only products with no stock can be archived.")}</p>
         </ActionForm>
       )}
     </Modal>

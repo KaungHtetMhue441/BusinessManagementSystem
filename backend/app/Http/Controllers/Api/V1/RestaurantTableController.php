@@ -10,18 +10,18 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The restaurant floor: tables and the open order sitting at each.
+ * The restaurant floor: tables and all open orders sitting at each.
  */
 class RestaurantTableController extends Controller
 {
     public function index(): JsonResponse
     {
-        return response()->json(['data' => RestaurantTable::with('openOrder:id,number,total,created_at,open_table_id')
+        return response()->json(['data' => RestaurantTable::with('openOrders:id,number,total,created_at,restaurant_table_id')
             ->orderBy('label')
             ->get()
             ->map(fn (RestaurantTable $table) => [
                 ...$table->only(['id', 'label', 'seats', 'is_active']),
-                'open_order' => $table->openOrder?->only(['id', 'number', 'total', 'created_at']),
+                'open_orders' => $table->openOrders->map(fn ($order) => $order->only(['id', 'number', 'total', 'created_at']))->values(),
             ])]);
     }
 
@@ -36,7 +36,7 @@ class RestaurantTableController extends Controller
     {
         $data = $this->validated($request, $table);
 
-        if (($data['is_active'] ?? true) === false && $table->openOrder()->exists()) {
+        if (($data['is_active'] ?? true) === false && $table->openOrders()->exists()) {
             throw ValidationException::withMessages(['is_active' => 'This table has an open order. Close it first.']);
         }
 

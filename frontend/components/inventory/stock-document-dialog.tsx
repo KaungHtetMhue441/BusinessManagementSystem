@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useLanguage } from "@/components/language-provider";
 import { ActionForm } from "@/components/ui/action-form";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export function StockDocumentDialog({ kind, onSaved, onClose }: Props) {
+  const { t } = useLanguage();
   const usage = kind === "usage";
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [lines, setLines] = useState([{ key: 0, product_id: "", quantity: "", unit_cost: "" }]);
@@ -61,7 +63,7 @@ export function StockDocumentDialog({ kind, onSaved, onClose }: Props) {
           </>
         ) : (
           <>
-            <p className="text-sm text-muted-foreground">Use a positive number to add stock (including opening stock) and a negative number to remove it.</p>
+              <p className="text-sm text-muted-foreground">{t("Use a positive number to add stock (including opening stock) and a negative number to remove it.")}</p>
             <Field label="Reason" name="reason" placeholder="Opening stock, count correction, damaged…" required />
           </>
         )}

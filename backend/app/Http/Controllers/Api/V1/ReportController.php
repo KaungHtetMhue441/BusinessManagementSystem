@@ -19,6 +19,8 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Purchase;
 use App\Models\StockMovement;
+use App\Support\Decimal;
+use App\Support\PdfTable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -36,34 +38,34 @@ class ReportController extends Controller
     {
         [$start, $end] = $this->day($request);
 
-        $orders = Order::whereBetween('created_at', [$start, $end])->get();
-        $done = $orders->where('status', OrderStatus::Completed);
+        $done = Order::where('status', OrderStatus::Completed)->whereBetween('completed_at', [$start, $end])->get();
+        $voided = Order::where('status', OrderStatus::Voided)->whereBetween('voided_at', [$start, $end])->get();
         $in = Payment::with('method')->where('direction', PaymentDirection::In)
             ->whereBetween('paid_at', [$start, $end])->get();
         $out = Payment::where('direction', PaymentDirection::Out)->whereBetween('paid_at', [$start, $end])->get();
 
         $report = [
-            'date' => $start->toDateString(),
+            'date' => $start->copy()->timezone('Asia/Kuala_Lumpur')->toDateString(),
             'sales' => [
                 'orders' => $done->count(),
-                'gross' => $done->sum('subtotal'),
-                'discount' => $done->sum('discount'),
-                'net' => $done->sum('total'),
-                'paid' => $done->sum('paid_amount'),
-                'credit' => $done->sum('credit_amount'),
-                'voided' => $orders->where('status', OrderStatus::Voided)->count(),
-                'voided_total' => $orders->where('status', OrderStatus::Voided)->sum('total'),
-                'cancelled' => $orders->where('status', OrderStatus::Cancelled)->count(),
+                'gross' => Decimal::sum($done->pluck('subtotal')),
+                'discount' => Decimal::sum($done->pluck('discount')),
+                'net' => Decimal::sum($done->pluck('total')),
+                'paid' => Decimal::sum($done->pluck('paid_amount')),
+                'credit' => Decimal::sum($done->pluck('credit_amount')),
+                'voided' => $voided->count(),
+                'voided_total' => Decimal::sum($voided->pluck('total')),
+                'cancelled' => Order::where('status', OrderStatus::Cancelled)->whereBetween('created_at', [$start, $end])->count(),
             ],
             'by_area' => $done->groupBy(fn (Order $order) => $order->business_area->value)
-                ->map(fn ($group) => ['orders' => $group->count(), 'net' => $group->sum('total')]),
+                ->map(fn ($group) => ['orders' => $group->count(), 'net' => Decimal::sum($group->pluck('total'))]),
             'collected' => $in->groupBy(fn (Payment $payment) => $payment->method->name)
-                ->map(fn ($group) => $group->sum('amount')),
-            'paid_out' => $out->groupBy(fn (Payment $payment) => $payment->purpose->value)->map(fn ($group) => $group->sum('amount')),
+                ->map(fn ($group) => Decimal::sum($group->pluck('amount'))),
+            'paid_out' => $out->groupBy(fn (Payment $payment) => $payment->purpose->value)->map(fn ($group) => Decimal::sum($group->pluck('amount'))),
         ];
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, "daily-sales-{$start->toDateString()}.csv", ['metric', 'value'], [
+            return $this->export($request, 'daily-sales-'.$start->copy()->timezone('Asia/Kuala_Lumpur')->toDateString(), ['metric', 'value'], [
                 ...collect($report['sales'])->map(fn ($v, $k) => [$k, $v])->values()->all(),
                 ...collect($report['by_area'])->map(fn ($row, $area) => ["area:{$area}", $row['net']])->values()->all(),
                 ...collect($report['collected'])->map(fn ($v, $k) => ["collected:{$k}", $v])->values()->all(),
@@ -83,29 +85,35 @@ class ReportController extends Controller
         $financial = $request->user()->can(Permission::ReportsViewFinancial->value);
 
         $items = OrderItem::with('product:id,name,sku,type')->whereNull('voided_at')
-            ->whereIn('order_id', Order::where('status', OrderStatus::Completed)->whereBetween('created_at', [$start, $end])->select('id'))
+            ->whereIn('order_id', Order::where('status', OrderStatus::Completed)->whereBetween('completed_at', [$start, $end])->select('id'))
             ->get();
 
         $lines = $items->filter(fn (OrderItem $item) => $item->line_type === LineType::Product)->groupBy('product_id')
             ->map(function ($group) use ($financial) {
                 $product = $group->first()->product;
-                $revenue = $group->sum('line_total');
-                $cost = $group->sum(fn ($item) => $item->unit_cost === null ? 0 : $item->unit_cost * $item->quantity);
+                $revenue = Decimal::sum($group->pluck('line_total'));
+                $cost = '0.00';
+
+                foreach ($group as $item) {
+                    if ($item->unit_cost !== null) {
+                        $cost = bcadd($cost, Decimal::multiply((string) $item->unit_cost, (string) $item->quantity, 2), 2);
+                    }
+                }
 
                 return [
                     'product' => $product?->name ?? '(removed)',
                     'sku' => $product?->sku,
-                    'qty' => $group->sum('quantity'),
+                    'qty' => Decimal::sum($group->pluck('quantity'), 3),
                     'revenue' => $revenue,
                     ...($financial ? ['cost' => $cost, 'margin' => bcsub($revenue, $cost, 2)] : []),
                 ];
             })->sortByDesc('revenue')->values();
 
         $charges = $items->filter(fn (OrderItem $item) => $item->line_type !== LineType::Product)
-            ->groupBy(fn (OrderItem $item) => $item->line_type->value)->map(fn ($group) => $group->sum('line_total'));
+            ->groupBy(fn (OrderItem $item) => $item->line_type->value)->map(fn ($group) => Decimal::sum($group->pluck('line_total')));
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, "product-sales-{$start->toDateString()}-{$end->copy()->subDay()->toDateString()}.csv",
+            return $this->export($request, "product-sales-{$start->toDateString()}-{$end->copy()->subDay()->toDateString()}",
                 ['product', 'sku', 'qty', 'revenue', ...($financial ? ['cost', 'margin'] : [])],
                 $lines->map(fn ($line) => [$line['product'], $line['sku'], $line['qty'], $line['revenue'], ...($financial ? [$line['cost'], $line['margin']] : [])]));
         }
@@ -114,7 +122,7 @@ class ReportController extends Controller
             'from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(),
             'lines' => $lines,
             'charges' => $charges,
-            'revenue' => $lines->sum('revenue'),
+            'revenue' => Decimal::sum($lines->pluck('revenue')),
         ]]);
     }
 
@@ -147,17 +155,17 @@ class ReportController extends Controller
                     'customer' => $debts->first()->customer?->name,
                     'code' => $debts->first()->customer?->code,
                     'buckets' => $aged,
-                    'total' => $debts->sum('outstanding_amount'),
+                    'total' => Decimal::sum($debts->pluck('outstanding_amount')),
                 ];
             })->sortByDesc('total')->values();
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, 'debt-aging-'.now('Asia/Kuala_Lumpur')->toDateString().'.csv',
+            return $this->export($request, 'debt-aging-'.now('Asia/Kuala_Lumpur')->toDateString(),
                 ['customer', 'code', '0-30', '31-60', '61-90', '90+', 'total'],
                 $rows->map(fn ($row) => [$row['customer'], $row['code'], ...array_values($row['buckets']), $row['total']]));
         }
 
-        return response()->json(['data' => ['customers' => $rows, 'total' => $rows->sum('total')]]);
+        return response()->json(['data' => ['customers' => $rows, 'total' => Decimal::sum($rows->pluck('total'))]]);
     }
 
     /**
@@ -165,6 +173,7 @@ class ReportController extends Controller
      */
     public function stockValuation(Request $request): JsonResponse|StreamedResponse
     {
+        $financial = $request->user()->can(Permission::ReportsViewFinancial->value);
         $rows = InventoryBalance::with('product:id,name,sku,type')
             ->where('quantity', '!=', 0)->get()
             ->map(fn (InventoryBalance $balance) => [
@@ -172,17 +181,19 @@ class ReportController extends Controller
                 'sku' => $balance->product?->sku,
                 'type' => $balance->product?->type?->value,
                 'quantity' => $balance->quantity,
-                'average_cost' => $balance->average_cost,
-                'total_value' => $balance->total_value,
+                ...($financial ? ['average_cost' => $balance->average_cost, 'total_value' => $balance->total_value] : []),
             ])->sortBy('product')->values();
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, 'stock-valuation-'.now('Asia/Kuala_Lumpur')->toDateString().'.csv',
-                ['product', 'sku', 'type', 'quantity', 'average_cost', 'total_value'],
+            return $this->export($request, 'stock-valuation-'.now('Asia/Kuala_Lumpur')->toDateString(),
+                ['product', 'sku', 'type', 'quantity', ...($financial ? ['average_cost', 'total_value'] : [])],
                 $rows->map(fn ($row) => array_values($row)));
         }
 
-        return response()->json(['data' => ['lines' => $rows, 'total_value' => $rows->sum('total_value')]]);
+        return response()->json(['data' => [
+            'lines' => $rows,
+            ...($financial ? ['total_value' => Decimal::sum($rows->pluck('total_value'))] : []),
+        ]]);
     }
 
     /**
@@ -192,24 +203,25 @@ class ReportController extends Controller
     {
         [$start, $end] = $this->range($request);
 
-        $rows = Purchase::with('supplier:id,name')->where('status', '!=', PurchaseStatus::Cancelled)
-            ->whereBetween('created_at', [$start, $end])->get()
+        $rows = Purchase::with('supplier:id,name')->where('status', PurchaseStatus::Received)
+            ->whereBetween('received_at', [$start, $end])->get()
             ->groupBy('supplier_id')
             ->map(fn ($group) => [
                 'supplier' => $group->first()->supplier?->name ?? '(no supplier)',
                 'documents' => $group->count(),
-                'total' => $group->sum('total'),
-                'paid' => $group->sum('paid_amount'),
-                'owed' => $group->sum(fn ($p) => bcsub((string) $p->total, (string) $p->paid_amount, 2)),
+                'total' => Decimal::sum($group->pluck('total')),
+                'returned' => Decimal::sum($group->pluck('returned_total')),
+                'paid' => Decimal::sum($group->pluck('paid_amount')),
+                'owed' => Decimal::sum($group->map(fn (Purchase $p) => bcsub($p->netTotal(), (string) $p->paid_amount, 2))),
             ])->sortByDesc('total')->values();
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, "purchases-{$start->toDateString()}-{$end->copy()->subDay()->toDateString()}.csv",
-                ['supplier', 'documents', 'total', 'paid', 'owed'],
+            return $this->export($request, "purchases-{$start->toDateString()}-{$end->copy()->subDay()->toDateString()}",
+                ['supplier', 'documents', 'total', 'returned', 'paid', 'owed'],
                 $rows->map(fn ($row) => array_values($row)));
         }
 
-        return response()->json(['data' => ['from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(), 'lines' => $rows, 'total' => $rows->sum('total'), 'owed' => $rows->sum('owed')]]);
+        return response()->json(['data' => ['from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(), 'lines' => $rows, 'total' => Decimal::sum($rows->pluck('total')), 'owed' => Decimal::sum($rows->pluck('owed'))]]);
     }
 
     /**
@@ -220,9 +232,11 @@ class ReportController extends Controller
         [$start, $end] = $this->range($request);
         $request->validate(['product_id' => ['nullable', 'integer']]);
 
-        $movements = StockMovement::with('product:id,name,sku', 'user:id,name')
+        $financial = $request->user()->can(Permission::ReportsViewFinancial->value);
+        $query = StockMovement::query()
             ->when($request->integer('product_id'), fn ($q, $id) => $q->where('product_id', $id))
-            ->whereBetween('created_at', [$start, $end])->latest('id')->limit(500)->get();
+            ->whereBetween('created_at', [$start, $end]);
+        $movements = (clone $query)->with('product:id,name,sku', 'user:id,name')->latest('id')->limit(500)->get();
 
         $lines = $movements->map(fn (StockMovement $movement) => [
             'at' => $movement->created_at,
@@ -230,22 +244,21 @@ class ReportController extends Controller
             'sku' => $movement->product?->sku,
             'type' => $movement->type->value,
             'quantity' => $movement->quantity,
-            'unit_cost' => $movement->unit_cost,
-            'total_cost' => $movement->total_cost,
+            ...($financial ? ['unit_cost' => $movement->unit_cost, 'total_cost' => $movement->total_cost] : []),
             'quantity_after' => $movement->quantity_after,
             'by' => $movement->user?->name,
         ]);
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, "stock-movements-{$start->toDateString()}-{$end->copy()->subDay()->toDateString()}.csv",
-                ['time', 'product', 'sku', 'type', 'quantity', 'unit_cost', 'total_cost', 'quantity_after', 'by'],
+            return $this->export($request, "stock-movements-{$start->toDateString()}-{$end->copy()->subDay()->toDateString()}",
+                ['time', 'product', 'sku', 'type', 'quantity', ...($financial ? ['unit_cost', 'total_cost'] : []), 'quantity_after', 'by'],
                 $lines->map(fn ($row) => array_values($row)));
         }
 
         return response()->json(['data' => [
             'from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(),
-            'in' => $movements->where('quantity', '>', 0)->sum('quantity'),
-            'out' => $movements->where('quantity', '<', 0)->sum('quantity'),
+            'in' => bcadd((string) (clone $query)->where('quantity', '>', 0)->sum('quantity'), '0', 3),
+            'out' => bcadd((string) (clone $query)->where('quantity', '<', 0)->sum('quantity'), '0', 3),
             'lines' => $lines,
         ]]);
     }
@@ -281,7 +294,7 @@ class ReportController extends Controller
         $closing = $rows->last()['balance'] ?? $opening;
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, "statement-{$customer->code}-{$start->toDateString()}.csv",
+            return $this->export($request, "statement-{$customer->code}-{$start->toDateString()}",
                 ['time', 'type', 'method', 'amount', 'balance', 'by'],
                 $rows->map(fn ($row) => [$row['at'], $row['type'], $row['method'], $row['amount'], $row['balance'], $row['by']]));
         }
@@ -301,7 +314,10 @@ class ReportController extends Controller
         [$start, $end] = $this->range($request);
 
         $rows = Payment::with(['method', 'user:id,name', 'purchase.supplier:id,name'])
-            ->where('purpose', PaymentPurpose::Purchase)
+            ->where(function ($query): void {
+                $query->where('purpose', PaymentPurpose::Purchase)
+                    ->orWhere(fn ($refund) => $refund->where('purpose', PaymentPurpose::Refund)->whereNotNull('purchase_id'));
+            })
             ->whereBetween('paid_at', [$start, $end])->latest('id')->get()
             ->map(fn (Payment $payment) => [
                 'at' => $payment->paid_at,
@@ -315,14 +331,14 @@ class ReportController extends Controller
             ]);
 
         if ($request->boolean('export')) {
-            return $this->exportCsv($request, "supplier-payments-{$start->toDateString()}.csv",
+            return $this->export($request, "supplier-payments-{$start->toDateString()}",
                 ['time', 'number', 'supplier', 'purchase', 'direction', 'method', 'amount', 'by'],
                 $rows->map(fn ($row) => array_values($row)));
         }
 
         return response()->json(['data' => [
             'from' => $start->toDateString(), 'to' => $end->copy()->subDay()->toDateString(),
-            'lines' => $rows, 'total_out' => $rows->where('direction', 'out')->sum('amount'),
+            'lines' => $rows, 'total_out' => Decimal::sum($rows->where('direction', 'out')->pluck('amount')),
         ]]);
     }
 
@@ -349,20 +365,35 @@ class ReportController extends Controller
      * @param  array<int, string>  $headers
      * @param  iterable<int, array<int, mixed>>  $rows
      */
-    private function exportCsv(Request $request, string $filename, array $headers, iterable $rows): StreamedResponse
+    private function export(Request $request, string $filename, array $headers, iterable $rows): StreamedResponse
     {
         abort_unless($request->user()->can(Permission::ReportsExport->value), 403);
+
+        if ($request->query('format') === 'pdf') {
+            return response()->streamDownload(function () use ($filename, $headers, $rows): void {
+                echo PdfTable::render($filename, $headers, $rows);
+            }, "{$filename}.pdf", ['Content-Type' => 'application/pdf']);
+        }
 
         return response()->streamDownload(function () use ($headers, $rows): void {
             $out = fopen('php://output', 'w');
             fputcsv($out, $headers);
 
             foreach ($rows as $row) {
-                fputcsv($out, $row);
+                fputcsv($out, array_map($this->csvCell(...), $row));
             }
 
             fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, "{$filename}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function csvCell(mixed $value): mixed
+    {
+        if (! is_string($value) || $value === '') {
+            return $value;
+        }
+
+        return preg_match('/^[=+\-@]/', $value) === 1 && ! is_numeric($value) ? "'".$value : $value;
     }
 
     /**

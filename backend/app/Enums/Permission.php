@@ -38,6 +38,7 @@ enum Permission: string
     case PurchasesDelete = 'purchases.delete';
     case PurchasesReceive = 'purchases.receive';
     case PurchasesCancel = 'purchases.cancel';
+    case PurchasesReturn = 'purchases.return';
 
     case OrdersView = 'orders.view';
     case OrdersCreate = 'orders.create';

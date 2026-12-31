@@ -79,11 +79,14 @@ Route::middleware(['auth:sanctum', 'active'])->group(function (): void {
     Route::post('purchases/{purchase}/receive', [PurchaseController::class, 'receive'])->middleware($can(Permission::PurchasesReceive));
     Route::post('purchases/{purchase}/cancel', [PurchaseController::class, 'cancel'])->middleware($can(Permission::PurchasesCancel));
 
+    Route::post('purchases/{purchase}/returns', [PurchaseController::class, 'storeReturn'])->middleware([$can(Permission::PurchasesView), $can(Permission::PurchasesReturn)]);
+
     Route::get('orders', [OrderController::class, 'index'])->middleware($can(Permission::OrdersView));
     Route::get('ktv/rooms', [KtvController::class, 'rooms'])->middleware($can(Permission::KtvView));
     Route::post('ktv/rooms', [KtvController::class, 'storeRoom'])->middleware($can(Permission::KtvManageRooms));
     Route::put('ktv/rooms/{room}', [KtvController::class, 'updateRoom'])->middleware($can(Permission::KtvManageRooms));
     Route::get('ktv/companions', [KtvController::class, 'companions'])->middleware($can(Permission::KtvView));
+    Route::get('ktv/sessions', [KtvController::class, 'sessions'])->middleware($can(Permission::KtvView));
     Route::post('ktv/companions', [KtvController::class, 'storeCompanion'])->middleware($can(Permission::KtvManageCompanions));
     Route::put('ktv/companions/{companion}', [KtvController::class, 'updateCompanion'])->middleware($can(Permission::KtvManageCompanions));
     Route::get('ktv/sessions/{session}', [KtvController::class, 'show'])->middleware($can(Permission::KtvView));

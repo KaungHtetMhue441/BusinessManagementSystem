@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ActionForm } from "@/components/ui/action-form";
+import { useLanguage } from "@/components/language-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -18,27 +19,40 @@ interface Props {
 }
 
 export function CheckoutDialog({ order, onChanged, onClose }: Props) {
+  const { t } = useLanguage();
   const methods = useResource<ApiResource<PaymentMethod[]>>("/payment-methods");
   const [rows, setRows] = useState([{ key: 0, method: "", amount: order.total }]);
   const [received, setReceived] = useState("");
   const [needsApproval, setNeedsApproval] = useState(false);
   const paid = rows.reduce((sum, row) => sum + toCents(row.amount), 0n);
   const due = toCents(order.total) - paid;
-  const change = toCents(received) - paid;
+  const cashPaid = rows.reduce((sum, row) => {
+    const method = methods.data?.data.find((item) => String(item.id) === row.method);
+    return method?.name.toLowerCase().includes("cash") ? sum + toCents(row.amount) : sum;
+  }, 0n);
+  const change = toCents(received) - cashPaid;
 
   function setRow(key: number, values: { method?: string; amount?: string }) {
     setRows(rows.map((row) => (row.key === key ? { ...row, ...values } : row)));
   }
 
   async function complete() {
+    if (paid === 0n && !order.customer) {
+      throw new ApiError(422, t("Add a payment amount, or pick a customer on the order first."));
+    }
+
+    const payments = rows.filter((row) => toCents(row.amount) > 0n);
+
+    if (payments.some((row) => !row.method)) {
+      throw new ApiError(422, t("Choose a payment method for every amount."));
+    }
+
     try {
       await api(`/orders/${order.id}/complete`, {
         method: "POST",
         body: {
           credit_amount: fromCents(due),
-          payments: rows
-            .filter((row) => toCents(row.amount) > 0n)
-            .map((row) => ({ payment_method_id: Number(row.method || methods.data?.data[0].id), amount: row.amount })),
+          payments: payments.map((row) => ({ payment_method_id: Number(row.method), amount: row.amount })),
         },
       });
     } catch (error) {
@@ -53,55 +67,56 @@ export function CheckoutDialog({ order, onChanged, onClose }: Props) {
   return (
     <Modal title={`Take payment · ${order.number}`} onClose={onClose}>
       <p className="mb-3 flex justify-between text-lg font-semibold">
-        <span>Total</span>
+        <span>{t("Total")}</span>
         <span>{money(order.total)}</span>
       </p>
       {order.approval && ["pending", "approved", "rejected"].includes(order.approval.status) && (
         <p role="status" className="mb-3 text-sm">
-          Credit approval for {money(order.approval.amount)}: <strong>{order.approval.status}</strong>
+          {t("Credit approval for")} {money(order.approval.amount)}: <strong>{t(order.approval.status)}</strong>
         </p>
       )}
       {!methods.data ? (
-        <p role="status">{methods.error ? methods.error.message : "Loading…"}</p>
+        <p role="status">{methods.error ? methods.error.message : t("Loading…")}</p>
       ) : (
-        <ActionForm submitLabel="Complete sale" onSubmit={complete}>
+        <ActionForm submitLabel="Complete sale" disabled={due < 0n} onSubmit={complete}>
           {rows.map((row) => (
             <div key={row.key} className="flex gap-2">
               <select
-                aria-label="Payment method"
+                aria-label={t("Payment method")}
                 value={row.method}
                 onChange={(event) => setRow(row.key, { method: event.target.value })}
                 className="h-9 rounded-md border bg-background px-2 text-sm"
               >
+                <option value="">{t("Choose a method")}</option>
                 {methods.data!.data.map((method) => (
                   <option key={method.id} value={method.id}>
                     {method.name}
                   </option>
                 ))}
               </select>
-              <Input aria-label="Amount paid" inputMode="decimal" value={row.amount} onChange={(event) => setRow(row.key, { amount: event.target.value })} />
+              <Input aria-label={t("Amount paid")} inputMode="decimal" value={row.amount} onChange={(event) => setRow(row.key, { amount: event.target.value })} />
               {rows.length > 1 && (
                 <Button type="button" variant="outline" onClick={() => setRows(rows.filter((other) => other.key !== row.key))}>
-                  Remove
+                  {t("Remove")}
                 </Button>
               )}
             </div>
           ))}
           <Button type="button" variant="outline" className="self-start" onClick={() => setRows([...rows, { key: rows.at(-1)!.key + 1, method: "", amount: "" }])}>
-            Split payment
+            {t("Split payment")}
           </Button>
           <label className="flex flex-col gap-1 text-sm font-medium">
-            Cash received (to work out change)
+            {t("Cash received (to work out change)")}
             <Input inputMode="decimal" value={received} onChange={(event) => setReceived(event.target.value)} />
           </label>
-          {received && change >= 0n && <p className="text-sm">Change: <strong>{money(fromCents(change))}</strong></p>}
+          {received && change >= 0n && <p className="text-sm">{t("Change")}: <strong>{money(fromCents(change))}</strong></p>}
           {due > 0n && (
             <p className="text-sm">
-              On credit: <strong>{money(fromCents(due))}</strong>
-              {order.customer ? ` to ${order.customer}` : " (choose a customer on the order first)"}
+              {t("On credit")}: <strong>{money(fromCents(due))}</strong>
+              {order.customer ? ` ${t("to")} ${order.customer}` : ` (${t("choose a customer on the order first")})`}
             </p>
           )}
-          {due < 0n && <p className="text-sm text-destructive">The payments are more than the total.</p>}
+          {due < 0n && <p className="text-sm text-destructive">{t("The payments are more than the total.")}</p>}
         </ActionForm>
       )}
       {needsApproval && due > 0n && (

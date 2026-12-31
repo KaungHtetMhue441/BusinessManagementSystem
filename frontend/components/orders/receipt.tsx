@@ -1,14 +1,16 @@
 import { dateTime, money, quantity } from "@/lib/format";
+import { useLanguage } from "@/components/language-provider";
 import type { Order } from "@/types/order";
 
 export function Receipt({ order }: { order: Order }) {
+  const { t } = useLanguage();
   const totals = [
-    ["Subtotal", order.subtotal],
-    ["Discount", order.discount],
-    ["Tax", order.tax],
-    ["Total", order.total],
-    ["Paid", order.paid_amount],
-    ["Credit", order.credit_amount],
+    [t("Subtotal"), order.subtotal],
+    [t("Discount"), order.discount],
+    [t("Tax"), order.tax],
+    [t("Total"), order.total],
+    [t("Paid"), order.paid_amount],
+    [t("Credit"), order.credit_amount],
   ];
 
   return (
@@ -17,10 +19,10 @@ export function Receipt({ order }: { order: Order }) {
       <p className="text-muted-foreground">
         {dateTime(order.created_at)} · {order.created_by}
       </p>
-      {order.customer && <p>Customer: {order.customer}</p>}
-      {order.table_label && <p>Table: {order.table_label}</p>}
+      {order.customer && <p>{t("Customer")}: {order.customer}</p>}
+      {order.table_label && <p>{t("Table")}: {order.table_label}</p>}
       <ul className="my-3 border-y py-2">
-        {order.items?.map((item, index) => (
+        {order.items?.filter((item) => !item.voided).map((item, index) => (
           <li key={index} className="flex justify-between gap-3 py-0.5">
             <span>
               {item.description} · {quantity(item.quantity)} {item.unit} × {money(item.unit_price)}
@@ -42,7 +44,7 @@ export function Receipt({ order }: { order: Order }) {
           {order.payments.map((payment) => (
             <li key={payment.id} className="flex justify-between">
               <span>
-                {payment.direction === "out" ? "Refund" : "Paid"} · {payment.method} · {payment.number}
+                {t(payment.direction === "out" ? "Refund" : "Paid")} · {t(payment.method)} · {payment.number}
               </span>
               <span>{money(payment.amount)}</span>
             </li>

@@ -46,9 +46,11 @@ export interface Purchase {
   status: "draft" | "received" | "cancelled";
   total: string;
   paid_amount: string;
+  returned_total: string;
+  returns?: { id: number; number: string; reason: string; total: string; by: string; at: string }[];
   payments?: { id: number; number: string; method: string; amount: string; direction: "in" | "out"; reversible: boolean }[];
   supplier_id: number | null;
   supplier: string | null;
   created_at: string;
-  items?: { product_id: number; product: string; unit_id: number; unit: string; quantity: string; unit_cost: string; line_total: string }[];
+  items?: { id: number; returned_quantity: string; product_id: number; product: string; unit_id: number; unit: string; quantity: string; unit_cost: string; line_total: string }[];
 }

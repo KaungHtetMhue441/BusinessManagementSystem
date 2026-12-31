@@ -53,6 +53,7 @@ class OrderTest extends TestCase
 
         $this->complete($order, '19.00')->assertOk()
             ->assertJsonPath('data.payment_status', 'paid')->assertJsonPath('data.tax', '0.00')->assertJsonMissingPath('data.items.0.unit_cost');
+        $this->assertNotNull($order->fresh()->completed_at);
         $this->complete($order, '19.00')->assertJsonValidationErrorFor('order');
 
         $this->assertStock('8.000');
@@ -110,6 +111,17 @@ class OrderTest extends TestCase
 
         $this->assertSame('14.00', $customer->refresh()->debt_balance);
         $this->assertDatabaseHas('credit_approvals', ['id' => $id, 'status' => 'used']);
+    }
+
+    public function test_staff_cannot_approve_their_own_credit_request(): void
+    {
+        $customer = $this->customer('5');
+        $order = $this->order([[$this->cola, '4']], $customer);
+        $id = $this->actingAs($this->admin)->postJson("/api/v1/orders/{$order->id}/credit-approvals", ['amount' => '14'])->assertCreated()->json('data.id');
+
+        $this->actingAs($this->admin)->postJson("/api/v1/credit-approvals/{$id}/decide", ['approve' => true])
+            ->assertJsonValidationErrorFor('approval');
+        $this->assertDatabaseHas('credit_approvals', ['id' => $id, 'status' => 'pending']);
     }
 
     public function test_changing_an_order_expires_its_approval(): void
